@@ -153,6 +153,14 @@ class Booking extends Model
             }
         }
 
+        // Never treat stages after the current authoritative booking_status as currently completed
+        $currentIdx = array_search($this->booking_status, $validKeys, true);
+        if ($currentIdx !== false) {
+            for ($i = $currentIdx + 1; $i < count($validKeys); $i++) {
+                unset($completed[$validKeys[$i]]);
+            }
+        }
+
         return array_keys($completed);
     }
 

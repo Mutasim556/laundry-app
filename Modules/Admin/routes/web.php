@@ -480,6 +480,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::get('/', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'index'])
                 ->middleware('permission:view-bookings,admin')
                 ->name('index');
+            Route::get('/{booking}/quick-view', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'quickView'])
+                ->middleware('permission:view-bookings,admin')
+                ->name('quick-view');
             Route::get('/{booking}', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'show'])
                 ->middleware('permission:view-bookings,admin')
                 ->name('show');
@@ -507,6 +510,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('/{booking}/status/advance', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'advanceStatus'])
                 ->middleware('permission:manage-bookings,admin')
                 ->name('status.advance');
+            Route::get('/{booking}/stage-reset/options', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'stageResetOptions'])
+                ->middleware('permission:manage-bookings,admin')
+                ->name('stage-reset.options');
+            Route::post('/{booking}/stage-reset/preview', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'stageResetPreview'])
+                ->middleware('permission:manage-bookings,admin')
+                ->name('stage-reset.preview');
+            Route::post('/{booking}/stage-reset', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'stageReset'])
+                ->middleware('permission:manage-bookings,admin')
+                ->name('stage-reset.execute');
             Route::get('/{booking}/stores/search', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'searchStores'])
                 ->middleware('permission:view-bookings|manage-bookings,admin')
                 ->name('stores.search');
