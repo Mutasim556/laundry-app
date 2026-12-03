@@ -203,6 +203,7 @@ Route::prefix('my-orders')->name('orders.')->group(function () {
     Route::post('/{reference}/stripe/payment-intent', [CustomerBookingController::class, 'createStripePaymentIntent'])->middleware(['auth', 'throttle:20,1'])->name('stripe.payment-intent');
     Route::post('/{reference}/pay/stripe', [CustomerBookingController::class, 'payWithStripe'])->middleware(['auth', 'throttle:20,1'])->name('pay.stripe');
     Route::post('/{reference}/pay/paypal', [CustomerBookingController::class, 'payWithPayPal'])->middleware(['auth', 'throttle:20,1'])->name('pay.paypal');
+    Route::post('/{reference}/cancel', [CustomerBookingController::class, 'cancel'])->middleware(['throttle:15,1'])->name('cancel');
     Route::post('/{reference}/claims', [\App\Http\Controllers\CustomerClaimController::class, 'store'])->middleware('throttle:15,1')->name('claims.store');
     Route::get('/claims/evidence/{evidence}', [\App\Http\Controllers\CustomerClaimController::class, 'downloadEvidence'])->name('claims.evidence');
     Route::match(['put', 'patch'], '/{reference}', [CustomerBookingController::class, 'rejectMutation'])->name('update');

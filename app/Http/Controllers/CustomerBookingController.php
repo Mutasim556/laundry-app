@@ -241,7 +241,43 @@ class CustomerBookingController extends Controller
             'currencyService' => $currencyService,
             'stageProgress' => $stageProgress,
             'claimEligibility' => $claimEligibility,
+            'cancelEligibility' => app(\App\Services\BookingCancellationService::class)->canCustomerCancel($booking),
         ]);
+    }
+
+    public function cancel(Request $request, string $reference, \App\Services\BookingCancellationService $cancellationService): JsonResponse
+    {
+        $booking = Booking::where('reference', $reference)->firstOrFail();
+        abort_unless($this->canAccessBooking($request, $booking), 403, 'You are not authorized to cancel this booking.');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:120'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $updated = $cancellationService->cancelByCustomer(
+                $booking,
+                $request->user()?->id,
+                $validated['reason'],
+                $validated['notes'] ?? null
+            );
+
+            return response()->json([
+                'status' => 'ok',
+                'message' => 'Your booking has been cancelled successfully.',
+                'booking_status' => $updated->booking_status,
+                'status_label' => $updated->getStatusLabel(),
+                'cancelled_at' => $updated->cancelled_at?->format('d M Y, H:i'),
+                'cancellation_reason' => $updated->cancellation_reason,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => collect($e->errors())->flatten()->first() ?? 'This booking cannot be cancelled.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
     }
 
     public function createStripePaymentIntent(Request $request, string $reference, CollectionPaymentService $paymentService): JsonResponse

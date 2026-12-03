@@ -13,6 +13,7 @@ use App\Services\BookingProfitService;
 use App\Services\CurrencyService;
 use App\Services\StoreAccountService;
 use App\Services\StoreEarningsService;
+use Carbon\Carbon;
 use RuntimeException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -40,9 +41,61 @@ class BookingManagementController extends Controller
         protected CurrencyService $currencyService
     ) {}
 
+    /**
+     * @return array<string, mixed>
+     */
+    protected function resolveMonthPeriod(Request $request): array
+    {
+        $tz = config('app.timezone', 'UTC');
+        $now = Carbon::now($tz);
+
+        $month = (int) $request->input('month', $now->month);
+        $year = (int) $request->input('year', $now->year);
+        if ($month < 1 || $month > 12) {
+            $month = $now->month;
+        }
+        if ($year < 2020 || $year > 2100) {
+            $year = $now->year;
+        }
+
+        $start = Carbon::create($year, $month, 1, 0, 0, 0, $tz)->startOfMonth();
+        $endExclusive = $start->copy()->addMonth();
+        $prev = $start->copy()->subMonth();
+        $next = $start->copy()->addMonth();
+
+        return [
+            'month' => $month,
+            'year' => $year,
+            'current_month' => $now->month,
+            'current_year' => $now->year,
+            'month_label' => $start->format('F Y'),
+            'prev_month' => $prev->month,
+            'prev_year' => $prev->year,
+            'next_month' => $next->month,
+            'next_year' => $next->year,
+            'start' => $start,
+            'end_exclusive' => $endExclusive,
+        ];
+    }
+
     public function index(Request $request)
     {
-        $query = Booking::query()->orderByDesc('id');
+        $period = $this->resolveMonthPeriod($request);
+        $activeOnly = $request->boolean('active_only');
+
+        $baseCohort = Booking::query();
+        if (! $activeOnly) {
+            $baseCohort->where('created_at', '>=', $period['start'])
+                ->where('created_at', '<', $period['end_exclusive']);
+        } else {
+            $baseCohort->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED]);
+        }
+
+        $query = (clone $baseCohort)->with([
+            'assignedStore:id,name',
+            'currentCollectionAssignment.deliveryPerson:id,full_name',
+            'currentFinalDeliveryAssignment.deliveryPerson:id,full_name',
+        ]);
 
         if ($search = trim((string) $request->input('q', ''))) {
             $query->where(function ($q) use ($search) {
@@ -53,21 +106,6 @@ class BookingManagementController extends Controller
             });
         }
 
-        if ($bookingDate = trim((string) $request->input('booking_date', ''))) {
-            $query->whereDate('created_at', $bookingDate);
-        }
-
-        if ($collectionDate = trim((string) $request->input('collection_date', ''))) {
-            $query->where(function ($q) use ($collectionDate) {
-                $q->where('schedule_snapshot->collection_date', $collectionDate)
-                    ->orWhere('schedule_snapshot->pickup_date', $collectionDate);
-            });
-        }
-
-        if ($deliveryDate = trim((string) $request->input('delivery_date', ''))) {
-            $query->where('schedule_snapshot->delivery_date', $deliveryDate);
-        }
-
         if ($bookingStatus = trim((string) $request->input('booking_status', ''))) {
             $query->where('booking_status', $bookingStatus);
         }
@@ -76,23 +114,153 @@ class BookingManagementController extends Controller
             $query->where('payment_status', $paymentStatus);
         }
 
-        if ($paymentGateway = trim((string) $request->input('payment_gateway', ''))) {
-            $query->where('payment_gateway', $paymentGateway);
+        if ($storeId = (int) $request->input('store_id', 0)) {
+            $query->where('assigned_store_id', $storeId);
         }
+
+        if ($colDpId = (int) $request->input('collection_dp_id', 0)) {
+            $query->whereHas('currentCollectionAssignment', fn ($q) => $q->where('delivery_person_id', $colDpId));
+        }
+
+        if ($finalDpId = (int) $request->input('final_dp_id', 0)) {
+            $query->whereHas('currentFinalDeliveryAssignment', fn ($q) => $q->where('delivery_person_id', $finalDpId));
+        }
+
+        $sort = (string) $request->input('sort', 'newest');
+        match ($sort) {
+            'oldest' => $query->orderBy('id'),
+            'amount_desc' => $query->orderByDesc('final_amount_minor')->orderByDesc('id'),
+            'amount_asc' => $query->orderBy('final_amount_minor')->orderBy('id'),
+            default => $query->orderByDesc('id'),
+        };
 
         $bookings = $query->paginate(20)->withQueryString();
 
+        // Monthly Cohort KPIs
+        $cohortCounts = (clone $baseCohort)
+            ->select('booking_status', DB::raw('COUNT(*) as cnt'))
+            ->groupBy('booking_status')
+            ->pluck('cnt', 'booking_status')
+            ->all();
+
         $stats = [
-            'total' => Booking::count(),
-            'active' => Booking::whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED])->count(),
-            'completed' => Booking::where('booking_status', Booking::STATUS_COMPLETED)->count(),
-            'cancelled' => Booking::where('booking_status', Booking::STATUS_CANCELLED)->count(),
+            'total' => array_sum($cohortCounts),
+            'processing' => (int) ($cohortCounts[Booking::STATUS_PROCESSING] ?? 0) + (int) ($cohortCounts[Booking::STATUS_CONFIRMED] ?? 0),
+            'store_stage' => (int) ($cohortCounts[Booking::STATUS_STORE_ASSIGNED] ?? 0)
+                + (int) ($cohortCounts[Booking::STATUS_STORE_RECEIVED] ?? 0)
+                + (int) ($cohortCounts[Booking::STATUS_STORE_PROCESSING] ?? 0)
+                + (int) ($cohortCounts[Booking::STATUS_STORE_COMPLETE] ?? 0),
+            'on_delivery' => (int) ($cohortCounts[Booking::STATUS_ON_DELIVERY] ?? 0),
+            'completed' => (int) ($cohortCounts[Booking::STATUS_COMPLETED] ?? 0),
+            'cancelled' => (int) ($cohortCounts[Booking::STATUS_CANCELLED] ?? 0),
+        ];
+
+        // Current Action Required (Live across all months)
+        $pendingActions = [
+            'awaiting_store' => Booking::query()
+                ->whereNull('assigned_store_id')
+                ->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED])
+                ->count(),
+            'awaiting_collection_dp' => Booking::query()
+                ->whereNotIn('booking_status', [Booking::STATUS_COMPLETED, Booking::STATUS_CANCELLED])
+                ->whereDoesntHave('currentCollectionAssignment')
+                ->count(),
+            'store_processing' => Booking::query()
+                ->whereIn('booking_status', [Booking::STATUS_STORE_RECEIVED, Booking::STATUS_STORE_PROCESSING])
+                ->count(),
+            'awaiting_final_dp' => Booking::query()
+                ->where('booking_status', Booking::STATUS_STORE_COMPLETE)
+                ->whereDoesntHave('currentFinalDeliveryAssignment')
+                ->count(),
+        ];
+
+        // Compact Monthly Charts
+        $dailyRows = (clone $baseCohort)
+            ->select(DB::raw('DATE(created_at) as dt'), DB::raw('COUNT(*) as cnt'))
+            ->groupBy('dt')
+            ->pluck('cnt', 'dt')
+            ->all();
+
+        $chartLabels = [];
+        $chartSeries = [];
+        $cursor = $period['start']->copy();
+        while ($cursor->lt($period['end_exclusive'])) {
+            $dtKey = $cursor->toDateString();
+            $chartLabels[] = $cursor->format('d M');
+            $chartSeries[] = (int) ($dailyRows[$dtKey] ?? 0);
+            $cursor->addDay();
+        }
+
+        $charts = [
+            'daily' => [
+                'labels' => $chartLabels,
+                'series' => $chartSeries,
+            ],
+            'status_distribution' => [
+                'labels' => array_map(fn ($k) => Booking::STATUS_LABELS[$k] ?? ucwords(str_replace('_', ' ', $k)), array_keys($cohortCounts)),
+                'series' => array_map('intval', array_values($cohortCounts)),
+            ],
         ];
 
         $statusLabels = Booking::STATUS_LABELS;
         $currencyService = $this->currencyService;
 
-        return view('admin::bookings.index', compact('bookings', 'stats', 'statusLabels', 'currencyService'));
+        if ($request->expectsJson() || $request->ajax()) {
+            $resultsHtml = view('admin::bookings.partials.table', compact('bookings', 'statusLabels', 'currencyService'))->render();
+
+            return response()->json([
+                'status' => 'ok',
+                'month' => $period['month'],
+                'year' => $period['year'],
+                'month_label' => $period['month_label'],
+                'prev_month' => $period['prev_month'],
+                'prev_year' => $period['prev_year'],
+                'next_month' => $period['next_month'],
+                'next_year' => $period['next_year'],
+                'stats' => $stats,
+                'pending_actions' => $pendingActions,
+                'charts' => $charts,
+                'results_html' => $resultsHtml,
+            ]);
+        }
+
+        $stores = Store::query()->orderBy('name')->get(['id', 'name']);
+        $deliveryPersons = DeliveryPerson::query()->orderBy('full_name')->get(['id', 'full_name', 'code']);
+
+        return view('admin::bookings.index', compact(
+            'bookings',
+            'stats',
+            'pendingActions',
+            'charts',
+            'period',
+            'statusLabels',
+            'currencyService',
+            'stores',
+            'deliveryPersons'
+        ));
+    }
+
+    public function quickView(Booking $booking): JsonResponse
+    {
+        $booking->load([
+            'assignedStore:id,name,phone,city',
+            'operationalItems',
+            'currentCollectionAssignment.deliveryPerson:id,full_name,phone',
+            'currentFinalDeliveryAssignment.deliveryPerson:id,full_name,phone',
+            'auditLogs' => fn ($q) => $q->latest()->limit(15),
+        ]);
+
+        $html = view('admin::bookings.partials.quick-view', [
+            'booking' => $booking,
+            'statusLabels' => Booking::STATUS_LABELS,
+            'currencyService' => $this->currencyService,
+        ])->render();
+
+        return response()->json([
+            'status' => 'ok',
+            'reference' => $booking->reference,
+            'html' => $html,
+        ]);
     }
 
     public function show(Booking $booking)
@@ -2026,48 +2194,110 @@ class BookingManagementController extends Controller
         }
     }
 
-    public function cancel(Request $request, Booking $booking): RedirectResponse
+    public function stageResetOptions(Booking $booking, \App\Services\BookingStageResetService $resetService): JsonResponse
     {
-        if ($booking->booking_status === Booking::STATUS_CANCELLED) {
-            return back()->with('error', 'Booking is already cancelled.');
-        }
+        return response()->json([
+            'status' => 'ok',
+            'current_stage' => $booking->booking_status,
+            'current_stage_label' => Booking::STATUS_LABELS[$booking->booking_status] ?? $booking->booking_status,
+            'options' => $resetService->getValidTargetStages($booking),
+        ]);
+    }
 
-        if ($booking->booking_status === Booking::STATUS_COMPLETED) {
-            return back()->with('error', 'Completed bookings cannot be cancelled.');
-        }
-
+    public function stageResetPreview(Request $request, Booking $booking, \App\Services\BookingStageResetService $resetService): JsonResponse
+    {
         $validated = $request->validate([
-            'cancellation_reason' => ['required', 'string', 'min:3', 'max:1000'],
+            'target_stage' => ['required', 'string'],
         ]);
 
-        $oldStatus = $booking->booking_status;
-        $reason = trim($validated['cancellation_reason']);
+        $preview = $resetService->preview($booking, $validated['target_stage']);
 
-        DB::transaction(function () use ($request, $booking, $oldStatus, $reason) {
-            $booking->booking_status = Booking::STATUS_CANCELLED;
-            $booking->cancelled_at = now();
-            $booking->cancelled_by_admin_id = $this->adminId();
-            $booking->cancellation_reason = $reason;
-            $booking->version = ((int) $booking->version) + 1;
-            $booking->save();
+        return response()->json([
+            'status' => 'ok',
+            'preview' => $preview,
+        ]);
+    }
 
-            $this->logAudit($request, $booking, 'cancelled', 'Booking cancelled by admin', [
-                'before_status' => $oldStatus,
-                'after_status' => Booking::STATUS_CANCELLED,
-                'cancellation_reason' => $reason,
-            ]);
-        });
+    public function stageReset(Request $request, Booking $booking, \App\Services\BookingStageResetService $resetService): JsonResponse
+    {
+        $validated = $request->validate([
+            'target_stage' => ['required', 'string'],
+            'reason' => ['required', 'string', 'min:3', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
 
-        if ($booking->customer_email) {
-            $this->sendBookingNotification(
+        try {
+            $updated = $resetService->execute(
                 $booking,
-                "Booking {$booking->reference} Cancelled",
-                "Your laundry booking ({$booking->reference}) has been cancelled. Reason: {$reason}"
+                $validated['target_stage'],
+                (int) $this->adminId(),
+                $validated['reason'],
+                $validated['notes'] ?? null
+            );
+
+            return response()->json([
+                'status' => 'ok',
+                'message' => 'Booking stage has been reset to ' . (Booking::STATUS_LABELS[$updated->booking_status] ?? $updated->booking_status) . '.',
+                'booking_status' => $updated->booking_status,
+                'status_label' => Booking::STATUS_LABELS[$updated->booking_status] ?? $updated->booking_status,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => collect($e->errors())->flatten()->first() ?? 'Stage reset is blocked.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+    }
+
+    public function cancel(Request $request, Booking $booking, \App\Services\BookingCancellationService $cancellationService): RedirectResponse|JsonResponse
+    {
+        $validated = $request->validate([
+            'cancellation_reason' => ['required', 'string', 'min:3', 'max:1000'],
+            'apply_charge' => ['nullable', 'boolean'],
+            'charge_amount' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+            'charge_reason' => ['nullable', 'string', 'max:255'],
+            'admin_notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $applyCharge = $request->boolean('apply_charge');
+        $chargeMinor = $applyCharge ? (int) round(((float) ($validated['charge_amount'] ?? 0)) * 100) : 0;
+
+        try {
+            $updated = $cancellationService->cancelByAdmin($booking, (int) $this->adminId(), $validated['cancellation_reason'], [
+                'apply_charge' => $applyCharge,
+                'charge_amount_minor' => $chargeMinor,
+                'charge_reason' => $validated['charge_reason'] ?? null,
+                'admin_notes' => $validated['admin_notes'] ?? null,
+            ]);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $msg = collect($e->errors())->flatten()->first() ?? 'Booking cannot be cancelled.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['status' => 'error', 'message' => $msg, 'errors' => $e->errors()], 422);
+            }
+
+            return back()->with('error', $msg);
+        }
+
+        if ($updated->customer_email) {
+            $this->sendBookingNotification(
+                $updated,
+                "Booking {$updated->reference} Cancelled",
+                "Your laundry booking ({$updated->reference}) has been cancelled. Reason: {$updated->cancellation_reason}"
             );
         }
 
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'status' => 'ok',
+                'message' => 'Booking has been cancelled.',
+                'booking_status' => $updated->booking_status,
+                'cancelled_at' => $updated->cancelled_at?->format('d M Y, H:i'),
+            ]);
+        }
+
         return redirect()
-            ->route('admin.bookings.show', $booking)
+            ->route('admin.bookings.show', $updated)
             ->with('success', 'Booking has been cancelled and the customer has been notified.');
     }
 
