@@ -31,7 +31,9 @@ class CollectionOtpService
         }
         RateLimiter::hit($sendKey, 300);
 
-        $code = (string) random_int(100000, 999999);
+        $otpModeService = app(CustomerLoginOtpSettingService::class);
+        $isTestingMode = $otpModeService->isTestingModeActive();
+        $code = $isTestingMode ? $otpModeService->getTestOtpCode() : (string) random_int(100000, 999999);
 
         $otpRecord = DB::transaction(function () use ($booking, $person, $recipient, $code) {
             BookingCollectionOtp::query()
@@ -54,7 +56,9 @@ class CollectionOtpService
             ]);
         });
 
-        Mail::to($recipient)->send(new CollectionOtpMail($booking, $code, self::EXPIRY_MINUTES));
+        if (! $isTestingMode) {
+            Mail::to($recipient)->send(new CollectionOtpMail($booking, $code, self::EXPIRY_MINUTES));
+        }
 
         BookingAuditLog::create([
             'booking_id' => $booking->id,
@@ -62,10 +66,12 @@ class CollectionOtpService
             'actor_id' => $person->id,
             'actor_name' => $person->full_name,
             'action' => 'collection_otp_sent',
-            'summary' => "Collection OTP sent to customer email by Delivery Person {$person->full_name} ({$person->code}).",
+            'summary' => $isTestingMode
+                ? "Collection OTP generated in Testing Mode by Delivery Person {$person->full_name} ({$person->code})."
+                : "Collection OTP sent to customer email by Delivery Person {$person->full_name} ({$person->code}).",
             'changes' => [
                 'delivery_person_id' => $person->id,
-                'channel' => 'email',
+                'channel' => $isTestingMode ? 'testing_otp' : 'email',
                 'expires_at' => $otpRecord->expires_at->toIso8601String(),
             ],
         ]);

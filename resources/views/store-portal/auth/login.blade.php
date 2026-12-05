@@ -111,7 +111,7 @@
                     <input id="storeLoginInput"
                            type="text"
                            name="login"
-                           value="{{ old('login') }}"
+                           value="{{ old('login', 'citycentre.store@example.com') }}"
                            class="form-control sp-login-input"
                            placeholder="store@example.com or +447700900111"
                            required
@@ -124,6 +124,7 @@
                         <input id="storePasswordInput"
                                type="password"
                                name="password"
+                               value="Store@12345"
                                class="form-control sp-login-input"
                                placeholder="Enter your password"
                                required>

@@ -232,7 +232,7 @@
                                     $specialReq = $svc['special_request'] ?? ($rawSvc['special_request'] ?? null);
                                     $unitPrice = isset($svc['unit_price'])
                                         ? (float) $svc['unit_price']
-                                        : (isset($svc['estimated_price']) ? (float) $svc['estimated_price'] : null);
+                                        : (isset($svc['estimated_price']) ? (float) $svc['estimated_price'] : (isset($svc['price']) ? (float) $svc['price'] : null));
                                     $pricingType = $svc['pricing_type'] ?? ($unitPrice !== null && $unitPrice > 0 ? 'per_kg' : 'item_based');
                                 @endphp
                                 <div class="d-flex justify-content-between align-items-start gap-2 small">
@@ -247,7 +247,13 @@
                                     </div>
                                     <div class="fw-semibold text-end text-nowrap" style="color: #171717;">
                                         @if ($unitPrice !== null && $unitPrice > 0)
-                                            {{ $currency }} {{ number_format($unitPrice, 2) }}{{ $pricingType === 'per_kg' ? ' / kg' : '' }}
+                                            @if (!empty($svc['discount_badge']) && !empty($svc['discount_amount_minor']))
+                                                <span class="badge rounded-pill text-dark fw-bold me-1" style="background: #FFC629; font-size: 0.68rem;">{{ $svc['discount_badge'] }}</span>
+                                                <del class="text-muted small me-1">{{ $currency }} {{ number_format($unitPrice, 2) }}</del>
+                                                <span class="text-success">{{ $currency }} {{ number_format(max(0, $unitPrice - ($svc['discount_amount_minor'] / 100)), 2) }}</span>{{ $pricingType === 'per_kg' ? ' / kg' : '' }}
+                                            @else
+                                                {{ $currency }} {{ number_format($unitPrice, 2) }}{{ $pricingType === 'per_kg' ? ' / kg' : '' }}
+                                            @endif
                                         @else
                                             Item-Based
                                         @endif
@@ -264,6 +270,12 @@
                             <span>Estimated Services</span>
                             <span>{{ $currency }} {{ number_format($estimatedSubtotal, 2) }}</span>
                         </div>
+                        @if ((float) ($pricing['discount_amount'] ?? 0) > 0)
+                        <div class="d-flex justify-content-between mb-1 text-success fw-semibold">
+                            <span>Fresh Go Discount</span>
+                            <span>-{{ $currency }} {{ number_format((float) $pricing['discount_amount'], 2) }}</span>
+                        </div>
+                        @endif
                         <div class="d-flex justify-content-between mb-1" style="color: #64748B;">
                             <span>Service Fee</span>
                             <span>{{ $currency }} {{ number_format($serviceFee, 2) }}</span>

@@ -8,6 +8,7 @@ use App\Policies\BookingPolicy;
 use App\Policies\CustomerAddressPolicy;
 use App\Services\AdminSidebarVisibilityService;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -38,5 +39,14 @@ class AppServiceProvider extends ServiceProvider
             $service = new AdminSidebarVisibilityService();
             $view->with('adminMenuVisible', $service->makeVisibilityChecker());
         });
+
+        if (! $this->app->runningInConsole() && ! $this->app->runningUnitTests() && request()->hasHeader('host')) {
+            $scheme = request()->isSecure() || request()->header('x-forwarded-proto') === 'https' ? 'https' : request()->getScheme();
+            $host = request()->header('x-forwarded-host') ?: request()->getHttpHost();
+            if (is_string($host) && $host !== '') {
+                URL::forceScheme($scheme);
+                URL::forceRootUrl($scheme . '://' . $host);
+            }
+        }
     }
 }

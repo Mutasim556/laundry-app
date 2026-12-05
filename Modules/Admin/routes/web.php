@@ -216,6 +216,20 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::delete('services/{service}', [\Modules\Admin\Http\Controllers\ServiceController::class, 'destroy'])->middleware('permission:delete-services,admin')->name('services.destroy');
         });
 
+        // Discounts & Promotions Management
+        Route::prefix('discounts')->name('services.discounts.')->group(function () {
+            Route::middleware('permission:view-services,admin')->group(function () {
+                Route::get('/', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'index'])->name('index');
+                Route::get('data', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'data'])->name('data');
+                Route::get('{discount}', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'show'])->whereNumber('discount')->name('show');
+                Route::post('preview', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'preview'])->name('preview');
+            });
+            Route::post('/', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'store'])->middleware('permission:create-services,admin')->name('store');
+            Route::match(['put', 'patch'], '{discount}', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'update'])->whereNumber('discount')->middleware('permission:edit-services,admin')->name('update');
+            Route::patch('{discount}/toggle-status', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'toggleStatus'])->whereNumber('discount')->middleware('permission:edit-services,admin')->name('toggle-status');
+            Route::delete('{discount}', [\Modules\Admin\App\Http\Controllers\DiscountController::class, 'destroy'])->whereNumber('discount')->middleware('permission:delete-services,admin')->name('destroy');
+        });
+
         // Store Section: Stores & Vendors Management
         Route::prefix('stores')->name('stores.')->group(function () {
             // Bangladesh Location API helpers for dynamic linked dropdowns
@@ -721,6 +735,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::get('/', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'index'])->name('index');
             Route::get('/transactions', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'transactions'])->name('transactions');
             Route::get('/stores', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'stores'])->name('stores');
+            Route::get('/my-income', [\Modules\Admin\App\Http\Controllers\MyIncomeReportController::class, 'index'])->name('my-income');
+            Route::get('/my-income/stores/{store}', [\Modules\Admin\App\Http\Controllers\MyIncomeReportController::class, 'storeDetail'])->name('my-income.store-detail');
+            Route::get('/my-income/export', [\Modules\Admin\App\Http\Controllers\MyIncomeReportController::class, 'export'])->name('my-income.export');
             Route::get('/delivery-persons', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'deliveryPersons'])->name('delivery-persons');
             Route::get('/problems', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'problems'])->name('problems');
             Route::get('/export', [\Modules\Admin\App\Http\Controllers\AdminReportController::class, 'exportCsv'])

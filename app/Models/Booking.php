@@ -241,8 +241,10 @@ class Booking extends Model
         'collection_delivery_fee_minor',
         'delivery_fee_override_mode',
         'discount_minor',
+        'discount_id',
         'tax_minor',
         'fee_snapshot',
+        'discount_snapshot',
         'payment_snapshot',
         'final_amount_minor',
         'actual_weight_kg',
@@ -280,6 +282,7 @@ class Booking extends Model
             'completed_operational_stages' => 'array',
             'contact_snapshot' => 'array',
             'fee_snapshot' => 'array',
+            'discount_snapshot' => 'array',
             'payment_snapshot' => 'array',
             'item_quantities' => 'array',
             'is_locked' => 'boolean',
@@ -775,6 +778,13 @@ class Booking extends Model
 
     public function recalculateOperationalTotals(CurrencyService $currencyService): array
     {
+        if (\Illuminate\Support\Facades\Schema::hasTable('discounts') && $this->operationalItems()->exists()) {
+            $applied = app(\App\Services\DiscountPricingService::class)->applyDiscountsToOperationalBooking($this);
+            $this->discount_id = $applied['discount_id'];
+            $this->discount_minor = $applied['discount_minor'];
+            $this->discount_snapshot = $applied['discount_snapshot'];
+        }
+
         $summary = $this->getOperationalPricingSummary($currencyService, true);
 
         $this->final_amount_minor = $summary['final_total_minor'];

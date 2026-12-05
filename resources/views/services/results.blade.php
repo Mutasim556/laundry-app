@@ -1,3 +1,7 @@
+@php
+    $discPricingSvc = app(\App\Services\DiscountPricingService::class);
+    $activeDiscList = $discPricingSvc->getActiveDiscounts();
+@endphp
 <div class="results-header-box results-heading">
     <div>
         @php
@@ -45,8 +49,23 @@
             $svcOv = ($catalogOverrides ?? [])[$service->id] ?? (($catalogOverrides ?? [])[(string) $service->id] ?? []);
             $svcBadge = ! empty($svcOv['custom_badge']) ? $svcOv['custom_badge'] : ($service->item?->name ?? 'General care');
             $svcDesc = ! empty($svcOv['custom_description']) ? $svcOv['custom_description'] : $service->description;
+            $svcDiscBadge = $discPricingSvc->evaluateServiceBadge($service, $service->currency_code ?? null, $activeDiscList);
         @endphp
         <article class="service-card service-item-card" style="--card-order: {{ $loop->index }}">
+            @if ($svcDiscBadge)
+                <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                <span class="fg-discount-ribbon">
+                    @if (str_contains($svcDiscBadge['badge_text'], '%'))
+                        {{ trim(str_replace('OFF', '', $svcDiscBadge['badge_text'])) }}
+                        <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                    @else
+                        @php $rParts = explode(' ', trim(str_replace('OFF', '', $svcDiscBadge['badge_text']))); @endphp
+                        <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                        <span>{{ $rParts[1] ?? '' }}</span>
+                        <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                    @endif
+                </span>
+            @endif
             <div>
                 <div class="card-top card-top-badge">
                     <span class="service-type service-item-tag">{{ $svcBadge }}</span>
@@ -62,16 +81,18 @@
             </div>
 
             <div class="card-bottom service-card-footer">
-                <div class="service-price price-unit-block">
-                    <span class="curr-amount">{{ formatMoney($service->price, $service->currency_code ?? null) }}</span>
+                <div class="service-price price-unit-block d-flex flex-row align-items-baseline flex-nowrap gap-1 text-nowrap">
+                    @if ($svcDiscBadge)
+                        <span class="curr-amount text-success fw-bold">{{ $svcDiscBadge['discounted_price_formatted'] }}</span>
+                        <del class="text-muted small">{{ $svcDiscBadge['original_price_formatted'] }}</del>
+                    @else
+                        <span class="curr-amount">{{ formatMoney($service->price, $service->currency_code ?? null) }}</span>
+                    @endif
                     @if ($service->unit)
                         <span class="curr-label">/ {{ $service->unit->short_name ?: $service->unit->name }}</span>
                     @endif
                 </div>
                 <div class="d-flex align-items-center gap-2">
-                    <span class="care-label card-care-pill">
-                        <span aria-hidden="true">✓</span> Freshly cared
-                    </span>
                     <a href="{{ route('booking.services', ['service_id' => $service->id]) }}"
                        class="btn-service-card-book text-decoration-none"
                        title="Book {{ $service->name }}">

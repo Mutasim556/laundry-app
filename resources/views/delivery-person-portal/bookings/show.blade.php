@@ -234,22 +234,39 @@
 
     <!-- Step 2: Collection OTP Verification -->
     @if($ctx['can_manage_otp'] || $isOtpVerified)
+        @php
+            $otpModeService = app(\App\Services\CustomerLoginOtpSettingService::class);
+            $isTestingOtpMode = $otpModeService->isTestingModeActive();
+            $testingOtpCode = $otpModeService->getTestOtpCode();
+        @endphp
         <div class="col-12 col-lg-6">
             <div class="dp-card p-3 h-100">
-                <h6 class="fw-bold mb-2"><i class="mdi mdi-shield-check-outline text-primary me-1"></i>Collection Confirmation OTP</h6>
+                <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+                    <h6 class="fw-bold mb-0"><i class="mdi mdi-shield-check-outline text-primary me-1"></i>Collection Confirmation OTP</h6>
+                    @if($isTestingOtpMode && ! $isOtpVerified)
+                        <span class="badge rounded-pill text-dark fw-bold" style="background: #FFC629;">Testing OTP Mode</span>
+                    @endif
+                </div>
                 @if($isOtpVerified)
                     <div class="alert alert-success py-2 small mb-0">
                         <i class="mdi mdi-check-circle me-1"></i>OTP Verified at {{ $booking->collection_otp_verified_at->format('d M Y, H:i') }}.
                     </div>
                 @else
-                    <p class="small text-muted mb-2">Send a 6-digit verification code to the customer's verified email, then enter the code they provide.</p>
+                    @if($isTestingOtpMode)
+                        <div class="rounded-3 p-2 mb-3 small" style="background: #FFF3CD; border: 1px solid #FDE68A; color: #78350F;">
+                            <strong>Testing Mode Active:</strong> No OTP email will be sent. Click <strong>Send Collection OTP</strong>, then enter predefined testing OTP:
+                            <strong class="ms-1" style="color: #BE185D; font-size: 0.95rem;">{{ $testingOtpCode }}</strong>
+                        </div>
+                    @else
+                        <p class="small text-muted mb-2">Send a 6-digit verification code to the customer's verified email, then enter the code they provide.</p>
+                    @endif
                     <form method="POST" action="{{ route('delivery-person.bookings.otp.send', $booking) }}" class="mb-3">
                         @csrf
                         <button type="submit" class="btn btn-sm btn-outline-primary w-100">Send Collection OTP</button>
                     </form>
                     <form method="POST" action="{{ route('delivery-person.bookings.otp.verify', $booking) }}" class="d-flex gap-2">
                         @csrf
-                        <input type="text" name="otp_code" maxlength="6" inputmode="numeric" class="form-control form-control-sm" placeholder="6-digit OTP" required>
+                        <input type="text" name="otp_code" maxlength="6" inputmode="numeric" class="form-control form-control-sm" placeholder="{{ $isTestingOtpMode ? 'Enter ' . $testingOtpCode : '6-digit OTP' }}" required>
                         <button type="submit" class="btn btn-sm dp-btn-yellow px-3 text-nowrap">Verify OTP</button>
                     </form>
                 @endif

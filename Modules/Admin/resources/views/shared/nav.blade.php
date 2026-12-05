@@ -109,6 +109,32 @@
             transition: none !important;
         }
     }
+    .sidebar-nav ul .sidebar-item .sidebar-link .hide-menu {
+        min-width: 0;
+        flex: 1 1 auto;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+    .sidebar-nav ul .sidebar-item .sidebar-link.has-arrow {
+        padding-right: 30px !important;
+    }
+    .sidebar-nav ul .sidebar-item .sidebar-link .hide-menu.fg-marquee-scrolling {
+        text-overflow: clip;
+    }
+    .sidebar-nav ul .sidebar-item .sidebar-link .fg-marquee-text {
+        display: inline;
+        white-space: nowrap;
+        will-change: transform;
+    }
+    .sidebar-nav ul .sidebar-item .sidebar-link .hide-menu.fg-marquee-scrolling .fg-marquee-text {
+        display: inline-block;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .sidebar-nav ul .sidebar-item .sidebar-link .fg-marquee-text {
+            transition: none !important;
+        }
+    }
 </style>
 <div class="fg-sidebar-search-wrap">
     <div class="fg-sidebar-search-box">
@@ -148,84 +174,134 @@
             </li>
         @endif
 
-        {{-- 2. OPERATIONS --}}
+        {{-- 2. BOOKING MANAGEMENT --}}
         @php
             $showBookingsAll = auth('admin')->user()->can('view-bookings', 'admin') && $adminMenuVisible('Booking Management', 'All Bookings');
             $showBookingsToday = auth('admin')->user()->can('view-bookings', 'admin') && $adminMenuVisible('Booking Management', "Today's Collection");
             $showBookingsParent = $adminMenuVisible('Booking Management') && ($showBookingsAll || $showBookingsToday);
-            $bookingsActive = request()->routeIs('admin.bookings.*') || request()->routeIs('admin.todays-collection.*');
-
-            $showStoresChild = auth('admin')->user()->can('view-stores', 'admin') && $adminMenuVisible('Store Management', 'Stores');
-            $showVendorsChild = auth('admin')->user()->can('manage-vendors', 'admin') && $adminMenuVisible('Store Management', 'Vendors');
-            $showStoreParent = $adminMenuVisible('Store Management') && ($showStoresChild || $showVendorsChild);
-            $storesActive = request()->routeIs('admin.stores.*');
-
-            $hasDpPerm = auth('admin')->user()->can('view-delivery-persons', 'admin')
-                || auth('admin')->user()->can('manage-delivery-assignments', 'admin')
-                || auth('admin')->user()->can('manage-delivery-payouts', 'admin');
-            $showDpAll = auth('admin')->user()->can('view-delivery-persons', 'admin') && $adminMenuVisible('Delivery Persons', 'All Delivery Persons');
-            $showDpAdd = auth('admin')->user()->can('create-delivery-persons', 'admin') && $adminMenuVisible('Delivery Persons', 'Add Delivery Person');
-            $showDpAssign = $adminMenuVisible('Delivery Persons', 'Delivery Assignments');
-            $showDpActivity = $adminMenuVisible('Delivery Persons', 'Activity History');
-            $showDpParent = $hasDpPerm && $adminMenuVisible('Delivery Persons') && ($showDpAll || $showDpAdd || $showDpAssign || $showDpActivity);
-            $dpActive = request()->routeIs('admin.delivery-persons.*') || request()->routeIs('admin.delivery-assignments.*') || request()->routeIs('admin.delivery-activity.*');
-
-            $canTagView = auth('admin')->user()->can('view-laundry-tags', 'admin') || auth('admin')->user()->can('manage-laundry-tags', 'admin');
-            $canTagManage = auth('admin')->user()->can('manage-laundry-tags', 'admin');
-            $showTagGen = $canTagManage && $adminMenuVisible('Tag Management', 'Generate & Print');
-            $showTagInv = $canTagView && $adminMenuVisible('Tag Management', 'Tag Inventory');
-            $showTagAlloc = $canTagManage && $adminMenuVisible('Tag Management', 'Assign to Delivery Person');
-            $showTagHistory = $canTagView && $adminMenuVisible('Tag Management', 'Tag History');
-            $showTagPrinter = $canTagManage && $adminMenuVisible('Tag Management', 'Printer Settings');
-            $showTagParent = $adminMenuVisible('Tag Management') && ($showTagGen || $showTagInv || $showTagAlloc || $showTagHistory || $showTagPrinter);
-            $tagActive = request()->routeIs('admin.tags.*');
-
-            $showRefunds = auth('admin')->user()->can('view-refunds', 'admin') && $adminMenuVisible('Refund & Returns');
-            $refundsActive = request()->routeIs('admin.refund-returns.*');
-
-            $showUnitsMenu = auth('admin')->user()->can('view-units', 'admin') && $adminMenuVisible('Services', 'Unit');
-            $showItemCatMenu = auth('admin')->user()->can('view-item-categories', 'admin') && $adminMenuVisible('Services', 'Item Category');
-            $showItemsMenu = auth('admin')->user()->can('view-items', 'admin') && $adminMenuVisible('Services', 'Items');
-            $showServicesChildMenu = auth('admin')->user()->can('view-services', 'admin') && $adminMenuVisible('Services', 'Services');
-            $showServicesParent = $adminMenuVisible('Services') && ($showUnitsMenu || $showItemCatMenu || $showItemsMenu || $showServicesChildMenu);
-            $servicesActive = request()->routeIs('admin.services.*');
-
-            $showOperations = $showBookingsParent || $showStoreParent || $showDpParent || $showTagParent || $showRefunds || $showServicesParent;
-            $operationsActive = $bookingsActive || $storesActive || $dpActive || $tagActive || $refundsActive || $servicesActive;
+            $bookingsActive = request()->routeIs('admin.bookings.*');
+            $isTodayCollection = request()->routeIs('admin.bookings.index') && request()->boolean('today');
         @endphp
-        @if ($showOperations)
-            <li class="sidebar-item {{ $operationsActive ? 'selected' : '' }}">
-                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $operationsActive ? 'active' : '' }}"
-                    href="javascript:void(0)" aria-expanded="{{ $operationsActive ? 'true' : 'false' }}">
-                    <i data-feather="clipboard" class="sidebar-icon" aria-hidden="true"></i>
-                    <span class="hide-menu">Operations</span>
+        @if ($showBookingsParent)
+            <li class="sidebar-item {{ $bookingsActive ? 'selected' : '' }}">
+                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $bookingsActive ? 'active' : '' }}"
+                    href="javascript:void(0)" aria-expanded="{{ $bookingsActive ? 'true' : 'false' }}">
+                    <i data-feather="calendar" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">Booking Management</span>
                 </a>
-                <ul aria-expanded="{{ $operationsActive ? 'true' : 'false' }}"
-                    class="collapse first-level {{ $operationsActive ? 'in' : '' }}"
-                    data-group="{{ trim(($showBookingsParent ? 'Booking Management ' : '') . ($showStoreParent ? 'Store Management' : '')) }}">
+                <ul aria-expanded="{{ $bookingsActive ? 'true' : 'false' }}"
+                    class="collapse first-level {{ $bookingsActive ? 'in' : '' }}">
                     @if ($showBookingsAll)
-                        <li class="sidebar-item {{ request()->routeIs('admin.bookings.*') && !request()->boolean('today') ? 'active' : '' }}">
+                        <li class="sidebar-item {{ $bookingsActive && !$isTodayCollection ? 'active' : '' }}">
                             <a href="{{ route('admin.bookings.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.bookings.*') && !request()->boolean('today') ? 'active' : '' }}">
-                                <i data-feather="calendar" class="sidebar-icon" aria-hidden="true"></i>
+                                class="sidebar-link {{ $bookingsActive && !$isTodayCollection ? 'active' : '' }}">
+                                <i data-feather="list" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">All Bookings</span>
                             </a>
                         </li>
                     @endif
                     @if ($showBookingsToday)
-                        <li class="sidebar-item {{ request()->routeIs('admin.bookings.index') && request()->boolean('today') ? 'active' : '' }}">
+                        <li class="sidebar-item {{ $isTodayCollection ? 'active' : '' }}">
                             <a href="{{ route('admin.bookings.index', ['today' => 1]) }}"
-                                class="sidebar-link {{ request()->routeIs('admin.bookings.index') && request()->boolean('today') ? 'active' : '' }}">
+                                class="sidebar-link {{ $isTodayCollection ? 'active' : '' }}">
                                 <i data-feather="clock" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">Today's Collection</span>
                             </a>
                         </li>
                     @endif
+                </ul>
+            </li>
+        @endif
+
+        {{-- 3. SERVICE MANAGEMENT --}}
+        @php
+            $showUnitsMenu = auth('admin')->user()->can('view-units', 'admin') && $adminMenuVisible('Services', 'Unit');
+            $showItemCatMenu = auth('admin')->user()->can('view-item-categories', 'admin') && $adminMenuVisible('Services', 'Item Category');
+            $showItemsMenu = auth('admin')->user()->can('view-items', 'admin') && $adminMenuVisible('Services', 'Items');
+            $showServicesChildMenu = auth('admin')->user()->can('view-services', 'admin') && $adminMenuVisible('Services', 'Services');
+            $showDiscountsMenu = auth('admin')->user()->can('view-services', 'admin') && $adminMenuVisible('Services', 'Discounts & Promotions');
+            $showServicesParent = $adminMenuVisible('Services') && ($showUnitsMenu || $showItemCatMenu || $showItemsMenu || $showServicesChildMenu || $showDiscountsMenu);
+            $servicesActive = request()->routeIs('admin.services.*');
+        @endphp
+        @if ($showServicesParent)
+            <li class="sidebar-item {{ $servicesActive ? 'selected' : '' }}">
+                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $servicesActive ? 'active' : '' }}"
+                    href="javascript:void(0)" aria-expanded="{{ $servicesActive ? 'true' : 'false' }}">
+                    <i data-feather="layers" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">Service Management</span>
+                </a>
+                <ul aria-expanded="{{ $servicesActive ? 'true' : 'false' }}"
+                    class="collapse first-level {{ $servicesActive ? 'in' : '' }}">
+                    @if ($showServicesChildMenu)
+                        <li class="sidebar-item {{ request()->routeIs('admin.services.services.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.services.services.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.services.services.*') ? 'active' : '' }}">
+                                <i data-feather="box" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Services</span>
+                            </a>
+                        </li>
+                    @endif
+                    @if ($showItemsMenu)
+                        <li class="sidebar-item {{ request()->routeIs('admin.services.items.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.services.items.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.services.items.*') ? 'active' : '' }}">
+                                <i data-feather="shopping-bag" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Items</span>
+                            </a>
+                        </li>
+                    @endif
+                    @if ($showItemCatMenu)
+                        <li class="sidebar-item {{ request()->routeIs('admin.services.categories.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.services.categories.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.services.categories.*') ? 'active' : '' }}">
+                                <i data-feather="folder" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Item Categories</span>
+                            </a>
+                        </li>
+                    @endif
+                    @if ($showUnitsMenu)
+                        <li class="sidebar-item {{ request()->routeIs('admin.services.units.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.services.units.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.services.units.*') ? 'active' : '' }}">
+                                <i data-feather="sliders" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Units</span>
+                            </a>
+                        </li>
+                    @endif
+                    @if ($showDiscountsMenu)
+                        <li class="sidebar-item {{ request()->routeIs('admin.services.discounts.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.services.discounts.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.services.discounts.*') ? 'active' : '' }}">
+                                <i data-feather="percent" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Discounts &amp; Promotions</span>
+                            </a>
+                        </li>
+                    @endif
+                </ul>
+            </li>
+        @endif
+
+        {{-- 4. STORE MANAGEMENT --}}
+        @php
+            $showStoresChild = auth('admin')->user()->can('view-stores', 'admin') && $adminMenuVisible('Store Management', 'Stores');
+            $showVendorsChild = auth('admin')->user()->can('manage-vendors', 'admin') && $adminMenuVisible('Store Management', 'Vendors');
+            $showStoreParent = $adminMenuVisible('Store Management') && ($showStoresChild || $showVendorsChild);
+            $storesActive = request()->routeIs('admin.stores.*');
+        @endphp
+        @if ($showStoreParent)
+            <li class="sidebar-item {{ $storesActive ? 'selected' : '' }}">
+                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $storesActive ? 'active' : '' }}"
+                    href="javascript:void(0)" aria-expanded="{{ $storesActive ? 'true' : 'false' }}">
+                    <i data-feather="home" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">Store Management</span>
+                </a>
+                <ul aria-expanded="{{ $storesActive ? 'true' : 'false' }}"
+                    class="collapse first-level {{ $storesActive ? 'in' : '' }}">
                     @if ($showStoresChild)
                         <li class="sidebar-item {{ request()->routeIs('admin.stores.index') || request()->routeIs('admin.stores.update') ? 'active' : '' }}">
                             <a href="{{ route('admin.stores.index') }}"
                                 class="sidebar-link {{ request()->routeIs('admin.stores.index') ? 'active' : '' }}">
-                                <i data-feather="home" class="sidebar-icon" aria-hidden="true"></i>
+                                <i data-feather="shopping-cart" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">Stores</span>
                             </a>
                         </li>
@@ -239,14 +315,45 @@
                             </a>
                         </li>
                     @endif
+                </ul>
+            </li>
+        @endif
+
+        {{-- 5. DELIVERY PERSON MANAGEMENT --}}
+        @php
+            $hasDpPerm = auth('admin')->user()->can('view-delivery-persons', 'admin')
+                || auth('admin')->user()->can('manage-delivery-assignments', 'admin')
+                || auth('admin')->user()->can('manage-delivery-payouts', 'admin');
+            $showDpAll = auth('admin')->user()->can('view-delivery-persons', 'admin') && $adminMenuVisible('Delivery Persons', 'All Delivery Persons');
+            $showDpApps = auth('admin')->user()->can('view-delivery-persons', 'admin') && $adminMenuVisible('Delivery Persons', 'Delivery Person Applications');
+            $showDpAdd = auth('admin')->user()->can('create-delivery-persons', 'admin') && $adminMenuVisible('Delivery Persons', 'Add Delivery Person');
+            $showDpAssign = $adminMenuVisible('Delivery Persons', 'Delivery Assignments');
+            $showDpActivity = $adminMenuVisible('Delivery Persons', 'Activity History');
+            $showDpParent = $hasDpPerm && $adminMenuVisible('Delivery Persons') && ($showDpAll || $showDpApps || $showDpAdd || $showDpAssign || $showDpActivity);
+            $dpActive = request()->routeIs('admin.delivery-persons.*')
+                || request()->routeIs('admin.delivery-person-applications.*')
+                || request()->routeIs('admin.delivery-assignments.*')
+                || request()->routeIs('admin.delivery-activity.*');
+        @endphp
+        @if ($showDpParent)
+            <li class="sidebar-item {{ $dpActive ? 'selected' : '' }}">
+                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $dpActive ? 'active' : '' }}"
+                    href="javascript:void(0)" aria-expanded="{{ $dpActive ? 'true' : 'false' }}">
+                    <i data-feather="truck" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">Delivery Person Management</span>
+                </a>
+                <ul aria-expanded="{{ $dpActive ? 'true' : 'false' }}"
+                    class="collapse first-level {{ $dpActive ? 'in' : '' }}">
                     @if ($showDpAll)
                         <li class="sidebar-item {{ request()->routeIs('admin.delivery-persons.index') || request()->routeIs('admin.delivery-persons.show') || request()->routeIs('admin.delivery-persons.edit') ? 'active' : '' }}">
                             <a href="{{ route('admin.delivery-persons.index') }}"
                                 class="sidebar-link {{ request()->routeIs('admin.delivery-persons.index') ? 'active' : '' }}">
-                                <i data-feather="truck" class="sidebar-icon" aria-hidden="true"></i>
+                                <i data-feather="users" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">Delivery Persons</span>
                             </a>
                         </li>
+                    @endif
+                    @if ($showDpApps)
                         <li class="sidebar-item {{ request()->routeIs('admin.delivery-person-applications.*') ? 'active' : '' }}">
                             <a href="{{ route('admin.delivery-person-applications.index') }}"
                                 class="sidebar-link {{ request()->routeIs('admin.delivery-person-applications.*') ? 'active' : '' }}">
@@ -282,22 +389,46 @@
                             </a>
                         </li>
                     @endif
-                    @if ($showTagInv)
-                        <li class="sidebar-item {{ request()->routeIs('admin.tags.index') || request()->routeIs('admin.tags.show') ? 'active' : '' }}"
-                            data-section="TAG MANAGEMENT">
-                            <a href="{{ route('admin.tags.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.tags.index') || request()->routeIs('admin.tags.show') ? 'active' : '' }}">
-                                <i data-feather="tag" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Tag Inventory</span>
-                            </a>
-                        </li>
-                    @endif
+                </ul>
+            </li>
+        @endif
+
+        {{-- 6. QR TAG MANAGEMENT --}}
+        @php
+            $canTagView = auth('admin')->user()->can('view-laundry-tags', 'admin') || auth('admin')->user()->can('manage-laundry-tags', 'admin');
+            $canTagManage = auth('admin')->user()->can('manage-laundry-tags', 'admin');
+            $showTagGen = $canTagManage && $adminMenuVisible('Tag Management', 'Generate & Print');
+            $showTagInv = $canTagView && $adminMenuVisible('Tag Management', 'Tag Inventory');
+            $showTagAlloc = $canTagManage && $adminMenuVisible('Tag Management', 'Assign to Delivery Person');
+            $showTagHistory = $canTagView && $adminMenuVisible('Tag Management', 'Tag History');
+            $showTagPrinter = $canTagManage && $adminMenuVisible('Tag Management', 'Printer Settings');
+            $showTagParent = $adminMenuVisible('Tag Management') && ($showTagGen || $showTagInv || $showTagAlloc || $showTagHistory || $showTagPrinter);
+            $tagActive = request()->routeIs('admin.tags.*');
+        @endphp
+        @if ($showTagParent)
+            <li class="sidebar-item {{ $tagActive ? 'selected' : '' }}" data-section="TAG MANAGEMENT">
+                <a class="sidebar-link has-arrow waves-effect waves-dark {{ $tagActive ? 'active' : '' }}"
+                    href="javascript:void(0)" aria-expanded="{{ $tagActive ? 'true' : 'false' }}">
+                    <i data-feather="tag" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">QR Tag Management</span>
+                </a>
+                <ul aria-expanded="{{ $tagActive ? 'true' : 'false' }}"
+                    class="collapse first-level {{ $tagActive ? 'in' : '' }}">
                     @if ($showTagGen)
                         <li class="sidebar-item {{ request()->routeIs('admin.tags.generate*') ? 'active' : '' }}">
                             <a href="{{ route('admin.tags.generate') }}"
                                 class="sidebar-link {{ request()->routeIs('admin.tags.generate*') ? 'active' : '' }}">
                                 <i data-feather="plus-square" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">Generate &amp; Print Tags</span>
+                            </a>
+                        </li>
+                    @endif
+                    @if ($showTagInv)
+                        <li class="sidebar-item {{ request()->routeIs('admin.tags.index') || request()->routeIs('admin.tags.show') ? 'active' : '' }}">
+                            <a href="{{ route('admin.tags.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.tags.index') || request()->routeIs('admin.tags.show') ? 'active' : '' }}">
+                                <i data-feather="layers" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">Tag Inventory</span>
                             </a>
                         </li>
                     @endif
@@ -328,52 +459,22 @@
                             </a>
                         </li>
                     @endif
-                    @if ($showRefunds)
-                        <li class="sidebar-item {{ $refundsActive ? 'active' : '' }}">
-                            <a href="{{ route('admin.refund-returns.cases.index') }}"
-                                class="sidebar-link {{ $refundsActive ? 'active' : '' }}">
-                                <i data-feather="rotate-ccw" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Refund &amp; Returns</span>
-                            </a>
-                        </li>
-                    @endif
-                    @if ($showServicesChildMenu)
-                        <li class="sidebar-item {{ request()->routeIs('admin.services.services.*') ? 'active' : '' }}">
-                            <a href="{{ route('admin.services.services.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.services.services.*') ? 'active' : '' }}">
-                                <i data-feather="layers" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Services</span>
-                            </a>
-                        </li>
-                    @endif
-                    @if ($showItemsMenu)
-                        <li class="sidebar-item {{ request()->routeIs('admin.services.items.*') ? 'active' : '' }}">
-                            <a href="{{ route('admin.services.items.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.services.items.*') ? 'active' : '' }}">
-                                <i data-feather="shopping-bag" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Items</span>
-                            </a>
-                        </li>
-                    @endif
-                    @if ($showItemCatMenu)
-                        <li class="sidebar-item {{ request()->routeIs('admin.services.categories.*') ? 'active' : '' }}">
-                            <a href="{{ route('admin.services.categories.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.services.categories.*') ? 'active' : '' }}">
-                                <i data-feather="folder" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Item Categories</span>
-                            </a>
-                        </li>
-                    @endif
-                    @if ($showUnitsMenu)
-                        <li class="sidebar-item {{ request()->routeIs('admin.services.units.*') ? 'active' : '' }}">
-                            <a href="{{ route('admin.services.units.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.services.units.*') ? 'active' : '' }}">
-                                <i data-feather="sliders" class="sidebar-icon" aria-hidden="true"></i>
-                                <span class="hide-menu">Units</span>
-                            </a>
-                        </li>
-                    @endif
                 </ul>
+            </li>
+        @endif
+
+        {{-- 7. REFUND & RETURNS --}}
+        @php
+            $showRefunds = auth('admin')->user()->can('view-refunds', 'admin') && $adminMenuVisible('Refund & Returns');
+            $refundsActive = request()->routeIs('admin.refund-returns.*');
+        @endphp
+        @if ($showRefunds)
+            <li class="sidebar-item {{ $refundsActive ? 'selected' : '' }}">
+                <a href="{{ route('admin.refund-returns.cases.index') }}"
+                    class="sidebar-link waves-effect waves-dark {{ $refundsActive ? 'active' : '' }}">
+                    <i data-feather="rotate-ccw" class="sidebar-icon" aria-hidden="true"></i>
+                    <span class="hide-menu">Refund &amp; Returns</span>
+                </a>
             </li>
         @endif
 
@@ -483,6 +584,13 @@
                             class="sidebar-link {{ request()->routeIs('admin.reports.index') ? 'active' : '' }}">
                             <i data-feather="trending-up" class="sidebar-icon" aria-hidden="true"></i>
                             <span class="hide-menu">Overview &amp; Comparisons</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.reports.my-income*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.reports.my-income') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.reports.my-income*') ? 'active' : '' }}">
+                            <i data-feather="pie-chart" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">My Income Report</span>
                         </a>
                     </li>
                     <li class="sidebar-item {{ request()->routeIs('admin.reports.transactions*') ? 'active' : '' }}">
@@ -835,5 +943,132 @@
             input.focus();
         }
     });
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const supportsHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+
+    function initSidebarMarquee() {
+        const links = navList.querySelectorAll('.sidebar-link');
+        links.forEach(link => {
+            if (link.dataset.fgMarqueeBound === '1') return;
+            const viewport = link.querySelector('.hide-menu');
+            if (!viewport) return;
+            link.dataset.fgMarqueeBound = '1';
+
+            let textSpan = viewport.querySelector('.fg-marquee-text');
+            if (!textSpan) {
+                const labelText = viewport.textContent.trim();
+                textSpan = document.createElement('span');
+                textSpan.className = 'fg-marquee-text';
+                textSpan.textContent = labelText;
+                viewport.textContent = '';
+                viewport.appendChild(textSpan);
+            }
+
+            let timerIds = [];
+            let cycleId = 0;
+
+            function clearAllTimers() {
+                timerIds.forEach(id => clearTimeout(id));
+                timerIds = [];
+            }
+
+            function getOverflowDistance() {
+                const wrapper = document.getElementById('main-wrapper');
+                if (wrapper && wrapper.classList.contains('mini-sidebar') && window.innerWidth >= 768) {
+                    return 0;
+                }
+                if (viewport.clientWidth <= 0) return 0;
+                const diff = viewport.scrollWidth - viewport.clientWidth;
+                return diff > 1 ? Math.ceil(diff) + 6 : 0;
+            }
+
+            function syncTitle() {
+                const fullText = textSpan.textContent.trim();
+                if (getOverflowDistance() > 0) {
+                    link.setAttribute('title', fullText);
+                } else {
+                    link.removeAttribute('title');
+                }
+            }
+
+            function resetLabel(immediate) {
+                cycleId++;
+                clearAllTimers();
+                if (immediate) {
+                    textSpan.style.transition = 'none';
+                    textSpan.style.transform = 'translateX(0)';
+                    viewport.classList.remove('fg-marquee-scrolling');
+                    return;
+                }
+                textSpan.style.transition = 'transform 220ms ease-out';
+                textSpan.style.transform = 'translateX(0)';
+                timerIds.push(setTimeout(() => {
+                    viewport.classList.remove('fg-marquee-scrolling');
+                    textSpan.style.transition = '';
+                }, 230));
+            }
+
+            function runCycle(myCycle, distance) {
+                if (myCycle !== cycleId) return;
+                const forwardMs = Math.max(900, Math.round((distance / 45) * 1000));
+                const returnMs = Math.max(600, Math.round(forwardMs * 0.7));
+
+                viewport.classList.add('fg-marquee-scrolling');
+                textSpan.style.transition = `transform ${forwardMs}ms linear`;
+                void textSpan.offsetWidth;
+                textSpan.style.transform = `translateX(-${distance}px)`;
+
+                timerIds.push(setTimeout(() => {
+                    if (myCycle !== cycleId) return;
+                    // Pause 1000ms at the end so the full last word is readable
+                    timerIds.push(setTimeout(() => {
+                        if (myCycle !== cycleId) return;
+                        textSpan.style.transition = `transform ${returnMs}ms ease-in-out`;
+                        textSpan.style.transform = 'translateX(0)';
+                        timerIds.push(setTimeout(() => {
+                            if (myCycle !== cycleId) return;
+                            timerIds.push(setTimeout(() => runCycle(myCycle, distance), 450));
+                        }, returnMs));
+                    }, 1000));
+                }, forwardMs));
+            }
+
+            function startMarquee() {
+                if (prefersReducedMotion.matches) return;
+                const distance = getOverflowDistance();
+                if (distance <= 0) return;
+
+                cycleId++;
+                const myCycle = cycleId;
+                clearAllTimers();
+                timerIds.push(setTimeout(() => runCycle(myCycle, distance), 160));
+            }
+
+            link.addEventListener('mouseenter', () => {
+                if (!supportsHover.matches) return;
+                startMarquee();
+            });
+            link.addEventListener('mouseleave', () => resetLabel(false));
+            link.addEventListener('focusin', startMarquee);
+            link.addEventListener('focusout', () => resetLabel(false));
+
+            link._fgSyncTitle = syncTitle;
+            syncTitle();
+        });
+    }
+
+    function refreshAllMarqueeTitles() {
+        navList.querySelectorAll('.sidebar-link').forEach(link => {
+            if (typeof link._fgSyncTitle === 'function') link._fgSyncTitle();
+        });
+    }
+
+    initSidebarMarquee();
+    if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => refreshAllMarqueeTitles());
+        ro.observe(navList);
+    }
+    input.addEventListener('input', () => setTimeout(refreshAllMarqueeTitles, 60));
+    document.querySelector('.sidebartoggler')?.addEventListener('click', () => setTimeout(refreshAllMarqueeTitles, 200));
 })();
 </script>

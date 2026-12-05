@@ -126,6 +126,10 @@ class BookingPricingService
         $savedServices = $booking['services'] ?? [];
         $verifiedServices = [];
         $estimatedServicesMinor = 0;
+        $discountService = app(DiscountPricingService::class);
+        $activeDiscounts = $discountService->getActiveDiscounts($activeCurrency);
+        $discountMinor = 0;
+        $appliedDiscounts = [];
 
         foreach ($savedServices as $svc) {
             $catId = (int) ($svc['category_id'] ?? $svc['service_id'] ?? 0);
@@ -161,6 +165,29 @@ class BookingPricingService
                 $pricingTypeLabel = 'Item-Based';
             }
 
+            $lineDisc = null;
+            if ($unitPrice !== null && $unitPrice > 0 && $activeDiscounts->isNotEmpty()) {
+                $lineMinor = $currencyService->toMinor($unitPrice, $activeCurrency);
+                $lineDisc = $discountService->evaluateLine([
+                    'service_id' => $dbServiceId,
+                    'item_category_id' => $catObj->item_category_id ?? ($catObj->id ?? null),
+                    'item_id' => $catObj->item_id ?? null,
+                    'line_subtotal_minor' => $lineMinor,
+                    'units' => 1.0,
+                ], $activeDiscounts, $activeCurrency);
+                if (($lineDisc['discount_amount_minor'] ?? 0) > 0) {
+                    $discountMinor += $lineDisc['discount_amount_minor'];
+                    $appliedDiscounts[$lineDisc['discount_id']] = [
+                        'discount_id' => $lineDisc['discount_id'],
+                        'name' => $lineDisc['discount_name'],
+                        'discount_type' => $lineDisc['discount_type'],
+                        'discount_value' => $lineDisc['discount_value'],
+                        'funding_type' => $lineDisc['funding_type'],
+                        'savings_minor' => ($appliedDiscounts[$lineDisc['discount_id']]['savings_minor'] ?? 0) + $lineDisc['discount_amount_minor'],
+                    ];
+                }
+            }
+
             $verifiedServices[] = [
                 'category_id' => (int) $catObj->id,
                 'service_id' => $dbServiceId,
@@ -175,6 +202,10 @@ class BookingPricingService
                 'unit' => $unitName,
                 'pricing_type_label' => $pricingTypeLabel,
                 'special_request' => trim((string) ($svc['special_request'] ?? '')),
+                'discount_id' => $lineDisc['discount_id'] ?? null,
+                'discount_name' => $lineDisc['discount_name'] ?? null,
+                'discount_badge' => $lineDisc['badge_text'] ?? null,
+                'discount_amount_minor' => $lineDisc['discount_amount_minor'] ?? 0,
             ];
         }
 
@@ -182,7 +213,6 @@ class BookingPricingService
         $tipOption = (string) ($booking['confirm_options']['tip_option'] ?? '0');
         $tipAmountFloat = max(0.0, (float) ($booking['confirm_options']['tip_amount'] ?? 0.0));
         $tipMinor = BookingFeeSetting::toMinor($tipAmountFloat);
-        $discountMinor = 0;
 
         // Preserve fee snapshot for already-confirmed bookings so admin fee changes do not alter history
         $preservedSnapshot = $this->findConfirmedFeeSnapshot($booking['reference'] ?? null);
@@ -304,6 +334,13 @@ class BookingPricingService
             'tip_minor' => $tipMinor,
             'discount_amount' => BookingFeeSetting::fromMinor($discountMinor),
             'discount_minor' => $discountMinor,
+            'discount_id' => ! empty($appliedDiscounts) ? array_key_first($appliedDiscounts) : null,
+            'discount_snapshot' => ! empty($appliedDiscounts) ? [
+                'currency' => $activeCurrency,
+                'total_discount_minor' => $discountMinor,
+                'promotions' => array_values($appliedDiscounts),
+                'captured_at' => now()->toIso8601String(),
+            ] : null,
             'estimated_total' => BookingFeeSetting::fromMinor($estimatedOrderTotalMinor),
             'estimated_total_minor' => $estimatedOrderTotalMinor,
             'due_today' => 0.00,
