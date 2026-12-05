@@ -1209,8 +1209,15 @@
                         </div>
                     @endif
                     <div class="d-flex justify-content-between align-items-center small mb-2">
-                        <span class="bk-label">Discount</span>
-                        <span class="fw-semibold" style="color: #DC2626;">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</span>
+                        <span class="bk-label">
+                            Discount
+                            @if(!empty($booking->discount_snapshot['promotions'][0]['name']))
+                                <span class="badge rounded-pill text-dark fw-semibold ms-1" style="background: #FFC629; font-size: 0.68rem;">
+                                    {{ $booking->discount_snapshot['promotions'][0]['name'] }}
+                                </span>
+                            @endif
+                        </span>
+                        <span class="fw-semibold" style="color: #16A34A;">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</span>
                     </div>
                 </div>
 
@@ -2105,8 +2112,11 @@
                             <span>Customer Tip (Total)</span>
                             <strong class="text-dark" id="modalBookingCustomerTip">{{ $currencyService->formatMinor((int) ($financialAllocation['customer_tip_minor'] ?? 0), $booking->currency) }}</strong>
                         </div>
-                        <div class="d-flex justify-content-between text-muted mb-2">
-                            <span>Default Delivery Payment (50%)</span>
+                        <div class="d-flex justify-content-between align-items-center text-muted mb-2">
+                            <span>
+                                Suggested Delivery Payment
+                                <span id="modalSuggestedRateBadge" class="badge bg-secondary-subtle text-secondary ms-1" style="font-size: 0.68rem;">50% Fallback</span>
+                            </span>
                             <strong class="text-dark" id="modalDefaultLegPayment">-</strong>
                         </div>
 
@@ -2122,7 +2132,7 @@
                                    class="form-control form-control-sm"
                                    style="border-radius: 8px;"
                                    placeholder="0.00">
-                            <div class="form-text" style="font-size: 0.72rem;">Defaults to 50% of the booking delivery fee. You may adjust manually.</div>
+                            <div class="form-text fw-semibold" id="assignCourierRateNote" style="font-size: 0.72rem; color: #475569;">Select a delivery person to load their configured rate (or 50% fallback).</div>
                         </div>
 
                         <div class="d-flex justify-content-between text-muted mb-1">
@@ -2530,11 +2540,31 @@ document.addEventListener('DOMContentLoaded', function () {
         $('#profitTotalValue').text(p.formatted.total_profit).css('color', isPos ? '#16A34A' : '#EF4444');
     }
 
+    let activeSuggestedRateMinor = null;
+    let activeSuggestedBadge = '50% Fallback';
+    let activeSuggestedNote = 'Defaults to 50% of the booking delivery fee.';
+
+    function refreshRateBadgeAndNote(enteredMinor) {
+        const $badge = $('#modalSuggestedRateBadge');
+        const $note = $('#assignCourierRateNote');
+        if (activeSuggestedRateMinor !== null && enteredMinor !== activeSuggestedRateMinor) {
+            $badge.text('Manual Override').removeClass('bg-primary-subtle text-primary bg-secondary-subtle text-secondary').addClass('bg-warning-subtle text-warning-emphasis');
+            $note.text('Custom Admin Payment: ' + formatMinorClient(enteredMinor));
+        } else if (activeSuggestedRateMinor !== null) {
+            const isProfile = activeSuggestedBadge === 'Profile Rate';
+            $badge.text(activeSuggestedBadge)
+                .removeClass('bg-warning-subtle text-warning-emphasis bg-primary-subtle text-primary bg-secondary-subtle text-secondary')
+                .addClass(isProfile ? 'bg-primary-subtle text-primary' : 'bg-secondary-subtle text-secondary');
+            $note.text(activeSuggestedNote + ': ' + formatMinorClient(activeSuggestedRateMinor));
+        }
+    }
+
     function updateCourierPaymentPreview() {
         const type = $('#assignCourierTypeInput').val();
         const isFinal = type === @json(\Modules\Admin\Models\DeliveryAssignment::TYPE_FINAL_DELIVERY);
         const rawVal = parseFloat($('#assignCourierDeliveryPayment').val());
         const enteredMinor = isNaN(rawVal) || rawVal < 0 ? 0 : Math.round(rawVal * 100);
+        refreshRateBadgeAndNote(enteredMinor);
         const legTipMinor = isFinal ? finTipShareMinor : colTipShareMinor;
         const otherLegMinor = isFinal
             ? (savedColPaymentMinor !== null ? savedColPaymentMinor : defaultColPaymentMinor)
@@ -2650,6 +2680,15 @@ document.addEventListener('DOMContentLoaded', function () {
             const needsReason = !matched || isReassigning;
             $('#assignCourierOverrideWrap').toggleClass('d-none', !needsReason);
             $('#assignCourierOverrideReason').prop('required', needsReason);
+
+            if (typeof item.suggested_rate_minor !== 'undefined' && item.suggested_rate_minor !== null) {
+                activeSuggestedRateMinor = Number(item.suggested_rate_minor);
+                activeSuggestedBadge = item.rate_source_label || '50% Fallback';
+                activeSuggestedNote = item.rate_note || 'Suggested Delivery Payment';
+                $('#modalDefaultLegPayment').text(formatMinorClient(activeSuggestedRateMinor));
+                $('#assignCourierDeliveryPayment').val((activeSuggestedRateMinor / 100).toFixed(2));
+                updateCourierPaymentPreview();
+            }
         });
     }
 
@@ -2689,6 +2728,11 @@ document.addEventListener('DOMContentLoaded', function () {
         const currentLegMinor = isFinal
             ? (savedFinPaymentMinor !== null ? savedFinPaymentMinor : defaultLegMinor)
             : (savedColPaymentMinor !== null ? savedColPaymentMinor : defaultLegMinor);
+        activeSuggestedRateMinor = defaultLegMinor;
+        activeSuggestedBadge = '50% Fallback';
+        activeSuggestedNote = isFinal
+            ? 'No Delivery Rate configured — defaulting to 50% of booking delivery fee'
+            : 'No Collection Rate configured — defaulting to 50% of booking delivery fee';
         $('#modalDefaultLegPayment').text(formatMinorClient(defaultLegMinor));
         $('#assignCourierDeliveryPayment').val((currentLegMinor / 100).toFixed(2));
         updateCourierPaymentPreview();

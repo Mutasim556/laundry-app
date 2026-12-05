@@ -195,9 +195,56 @@
             0%, 100% { transform: scale(1); opacity: 1; }
             50% { transform: scale(1.35); opacity: 0.55; }
         }
+        .sp-logout-btn {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 36px;
+            padding: 0 36px;
+            border-radius: 10px;
+            border: 0;
+            background: #FFC629;
+            color: #171717;
+            font-weight: 700;
+            font-size: 0.845rem;
+            letter-spacing: 0.02em;
+            cursor: pointer;
+            overflow: hidden;
+            transition: background 0.25s ease, box-shadow 0.3s ease, transform 0.25s ease, color 0.25s ease;
+        }
+        .sp-logout-circle {
+            position: absolute;
+            left: 5px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            background: #FFFFFF;
+            color: #171717;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 2px 5px rgba(15, 23, 42, 0.1);
+            transition: left 0.42s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        .sp-logout-btn:hover,
+        .sp-logout-btn:focus-visible {
+            background: linear-gradient(135deg, #F87171 0%, #EF4444 50%, #DC2626 100%);
+            color: #FFFFFF;
+            box-shadow: 0 8px 20px rgba(239, 68, 68, 0.34);
+            transform: translateY(-1px);
+        }
+        .sp-logout-btn:hover .sp-logout-circle,
+        .sp-logout-btn:focus-visible .sp-logout-circle {
+            left: calc(100% - 31px);
+        }
+        .sp-logout-btn:active { transform: translateY(0); }
         @media (prefers-reduced-motion: reduce) {
             .sp-anim-card, .sp-pulse-dot { animation: none !important; }
-            .sp-anim-card, .sp-icon-box, .sp-ajax-wrap.is-loading { transition: none !important; }
+            .sp-anim-card, .sp-icon-box, .sp-ajax-wrap.is-loading, .sp-logout-btn, .sp-logout-circle { transition: none !important; }
         }
     </style>
     @stack('styles')
@@ -216,15 +263,17 @@
             </div>
         </div>
 
-        <nav class="py-2 flex-grow-1">
+        <nav class="py-2">
             @include('store-portal.layouts._nav_links', ['navScope' => 'desktop'])
         </nav>
 
-        <div class="p-2 border-top">
+        <div class="p-2 border-top" style="padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;">
             <form method="POST" action="{{ route('store.logout') }}">
                 @csrf
-                <button type="submit" class="sp-nav-link w-100 border-0 bg-transparent text-danger">
-                    <i class="mdi mdi-logout font-18"></i>
+                <button type="submit" class="sp-logout-btn" title="Logout">
+                    <span class="sp-logout-circle" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                    </span>
                     <span class="sp-nav-label">Logout</span>
                 </button>
             </form>
@@ -276,14 +325,16 @@
         <h6 class="offcanvas-title fw-bold" id="spMobileNavLabel">{{ auth('store')->user()?->store?->name }}</h6>
         <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
     </div>
-    <div class="offcanvas-body d-flex flex-column p-2">
-        <nav class="flex-grow-1">
+    <div class="offcanvas-body d-flex flex-column p-2" style="padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;">
+        <nav>
             @include('store-portal.layouts._nav_links', ['navScope' => 'mobile'])
         </nav>
-        <form method="POST" action="{{ route('store.logout') }}" class="mt-3 pt-2 border-top">
+        <form method="POST" action="{{ route('store.logout') }}" class="mt-2 pt-2 border-top">
             @csrf
-            <button type="submit" class="sp-nav-link w-100 border-0 bg-transparent text-danger">
-                <i class="mdi mdi-logout font-18"></i>
+            <button type="submit" class="sp-logout-btn">
+                <span class="sp-logout-circle" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </span>
                 <span>Logout</span>
             </button>
         </form>

@@ -2586,6 +2586,9 @@ class BookingAddressController extends Controller
                 'service_fee_minor' => (int) ($pricing['service_fee_minor'] ?? 0),
                 'collection_delivery_fee_minor' => (int) ($pricing['collection_delivery_fee_minor'] ?? 0),
                 'fee_snapshot' => $pricing['fee_snapshot'] ?? null,
+                'discount_minor' => (int) ($pricing['discount_minor'] ?? 0),
+                'discount_id' => $pricing['discount_id'] ?? null,
+                'discount_snapshot' => $pricing['discount_snapshot'] ?? null,
                 'payment_snapshot' => [
                     'payment_method' => $methodKey,
                     'payment_method_name' => $methodMeta['name'],

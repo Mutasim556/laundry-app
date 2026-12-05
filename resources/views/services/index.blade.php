@@ -135,8 +135,54 @@
             0%, 100% { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04); }
             50% { box-shadow: 0 8px 22px rgba(255, 198, 41, 0.18); }
         }
+        @keyframes fgRibbonBob {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(3px); }
+        }
+        @keyframes fgRibbonShimmer {
+            0% { transform: translateX(-140%) skewX(-20deg); }
+            55%, 100% { transform: translateX(180%) skewX(-20deg); }
+        }
+        .service-card { position: relative; overflow: visible !important; }
+        .fg-discount-ribbon {
+            position: absolute;
+            top: -8px;
+            right: 16px;
+            width: 40px;
+            padding: 10px 3px 20px;
+            background: linear-gradient(180deg, #0038FF 0%, #0EA5E9 100%);
+            color: #FFFFFF;
+            font-size: 0.62rem;
+            font-weight: 800;
+            line-height: 1.15;
+            text-align: center;
+            z-index: 3;
+            overflow: hidden;
+            clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+            filter: drop-shadow(0 4px 8px rgba(0, 56, 255, 0.28));
+            animation: fgRibbonBob 2.8s ease-in-out infinite;
+        }
+        .fg-discount-ribbon::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+            animation: fgRibbonShimmer 3.2s ease-in-out infinite;
+            pointer-events: none;
+        }
+        .fg-discount-ribbon-fold {
+            position: absolute;
+            top: -8px;
+            right: 8px;
+            width: 0;
+            height: 0;
+            border-style: solid;
+            border-width: 8px 0 0 8px;
+            border-color: transparent transparent transparent #001B80;
+            z-index: 2;
+        }
         @media (prefers-reduced-motion: reduce) {
-            .fg-svc-banner, .search-field-group { animation: none !important; }
+            .fg-svc-banner, .search-field-group, .fg-discount-ribbon, .fg-discount-ribbon::after { animation: none !important; }
             .fg-svc-reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
             .fg-svc-banner-img-wrap img, .search-field-group, .fg-svc-search-icon, .category-slider-item, .category-slider-icon-box, .service-card, .catalog-card { transition: none !important; }
         }
@@ -304,9 +350,28 @@
                         </div>
                     </div>
                     <div class="row g-3">
+                        @php
+                            $featDiscSvc = app(\App\Services\DiscountPricingService::class);
+                            $featActiveDiscounts = $featDiscSvc->getActiveDiscounts();
+                        @endphp
                         @foreach($featuredServices as $fSvc)
+                            @php $fBadge = $featDiscSvc->evaluateServiceBadge($fSvc, $fSvc->currency_code ?? null, $featActiveDiscounts); @endphp
                             <div class="col-12 col-sm-6 col-lg-{{ 12 / max(2, min(4, (int) ($featCfg['desktop_per_view'] ?? 4))) }}">
                                 <div class="service-card h-100">
+                                    @if($fBadge)
+                                        <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                                        <span class="fg-discount-ribbon">
+                                            @if (str_contains($fBadge['badge_text'], '%'))
+                                                {{ trim(str_replace('OFF', '', $fBadge['badge_text'])) }}
+                                                <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                                            @else
+                                                @php $rParts = explode(' ', trim(str_replace('OFF', '', $fBadge['badge_text']))); @endphp
+                                                <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                                                <span>{{ $rParts[1] ?? '' }}</span>
+                                                <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                                            @endif
+                                        </span>
+                                    @endif
                                     <div>
                                         <div class="card-top">
                                             <span class="service-type">{{ $fSvc->category?->name ?? 'Featured' }}</span>
@@ -318,8 +383,13 @@
                                         @endif
                                     </div>
                                     <div class="card-bottom">
-                                        <div class="service-price">
-                                            <span class="curr-amount">{{ formatMoney($fSvc->price, $fSvc->currency_code ?? null) }}</span>
+                                        <div class="service-price d-flex align-items-center flex-nowrap gap-1 text-nowrap">
+                                            @if($fBadge)
+                                                <span class="curr-amount text-success fw-bold">{{ $fBadge['discounted_price_formatted'] }}</span>
+                                                <del class="text-muted small">{{ $fBadge['original_price_formatted'] }}</del>
+                                            @else
+                                                <span class="curr-amount">{{ formatMoney($fSvc->price, $fSvc->currency_code ?? null) }}</span>
+                                            @endif
                                             @if($fSvc->unit)
                                                 <span class="curr-label">/ {{ $fSvc->unit->short_name ?: $fSvc->unit->name }}</span>
                                             @endif

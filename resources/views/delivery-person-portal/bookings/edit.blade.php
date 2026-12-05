@@ -155,12 +155,29 @@
                                     <select class="form-select form-select-sm js-dp-service-select" data-category-id="{{ $catId }}">
                                         <option value="">Select {{ $group['category_name'] }} service...</option>
                                         @foreach($group['services'] as $svc)
+                                            @php
+                                                $dpDiscSvc = $dpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                                $dpActiveDiscounts = $dpActiveDiscounts ?? $dpDiscSvc->getApplicableDiscountsForBooking($booking);
+                                                $optEval = ((int) $svc['price_minor'] > 0 && $dpActiveDiscounts->isNotEmpty())
+                                                    ? $dpDiscSvc->evaluateLine([
+                                                        'service_id' => $svc['id'],
+                                                        'item_category_id' => $catId,
+                                                        'item_id' => $svc['item_id'] ?? null,
+                                                        'line_subtotal_minor' => (int) $svc['price_minor'],
+                                                        'units' => 1.0,
+                                                    ], $dpActiveDiscounts, $booking->currency)
+                                                    : [];
+                                            @endphp
                                             <option value="{{ $svc['id'] }}"
                                                     data-name="{{ $svc['name'] }}"
                                                     data-mode="{{ $svc['pricing_mode'] }}"
                                                     data-unit="{{ $svc['unit_label'] }}"
                                                     data-price-minor="{{ $svc['price_minor'] }}"
-                                                    data-price-dec="{{ $svc['price_decimal'] }}">
+                                                    data-price-dec="{{ $svc['price_decimal'] }}"
+                                                    data-disc-name="{{ $optEval['discount_name'] ?? '' }}"
+                                                    data-disc-type="{{ $optEval['discount_type'] ?? '' }}"
+                                                    data-disc-val="{{ $optEval['discount_value'] ?? 0 }}"
+                                                    data-disc-scope="{{ $optEval['fixed_scope'] ?? 'per_line' }}">
                                                 {{ $svc['name'] }} ({{ $currencyCode }} {{ $svc['price_decimal'] }}/{{ $svc['unit_label'] }})
                                             </option>
                                         @endforeach
@@ -191,24 +208,64 @@
                                     @php
                                         $unitMinor = (int) ($item->actual_unit_price_minor ?: $item->catalog_unit_price_minor);
                                         $unitDec = number_format($unitMinor / (10 ** $decimals), $decimals, '.', '');
+                                        $dpDiscSvc = $dpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                        $dpActiveDiscounts = $dpActiveDiscounts ?? $dpDiscSvc->getApplicableDiscountsForBooking($booking);
+                                        $lineDiscMinor = (int) $item->discount_amount_minor;
+                                        $lineDiscName = $item->discount_name;
+                                        $rawLineMinor = (int) ($item->original_line_total_minor ?? $item->line_total_minor);
+                                        if ($rawLineMinor <= 0 && $unitMinor > 0) {
+                                            $rawLineMinor = $item->pricing_mode === 'weight'
+                                                ? (int) round(((float) ($item->weight_kg ?: 1)) * $unitMinor)
+                                                : (int) ($unitMinor * max(1, (int) $item->quantity));
+                                        }
+                                        if ($lineDiscMinor <= 0 && $rawLineMinor > 0 && $dpActiveDiscounts->isNotEmpty()) {
+                                            $liveEval = $dpDiscSvc->evaluateLine([
+                                                'service_id' => $item->service_id,
+                                                'item_category_id' => $item->item_category_id,
+                                                'item_id' => $item->item_id,
+                                                'line_subtotal_minor' => $rawLineMinor,
+                                                'units' => $item->pricing_mode === 'weight' ? max(1.0, (float) ($item->weight_kg ?: 1)) : max(1, (int) $item->quantity),
+                                            ], $dpActiveDiscounts, $booking->currency);
+                                            $lineDiscMinor = (int) ($liveEval['discount_amount_minor'] ?? 0);
+                                            $lineDiscName = $liveEval['discount_name'] ?? null;
+                                        }
                                     @endphp
                                     <tr data-existing-item-id="{{ $item->id }}">
                                         <td class="fw-semibold text-dark">
                                             {{ $item->item_name ?: $item->service_name }}
+                                            @if($lineDiscMinor > 0)
+                                                @php
+                                                    $bDiscType = $liveEval['discount_type'] ?? $item->discount_type ?? 'fixed';
+                                                    $bDiscVal = (float) ($liveEval['discount_value'] ?? $item->discount_value ?? 0);
+                                                    $bKindLabel = $bDiscType === 'percentage'
+                                                        ? (rtrim(rtrim(number_format($bDiscVal, 2, '.', ''), '0'), '.') . '%')
+                                                        : ('Flat ' . $currencyService->formatMinor($lineDiscMinor, $booking->currency));
+                                                @endphp
+                                                <span class="badge rounded-pill text-dark ms-1" style="background: #FFC629; font-size: 0.68rem;">
+                                                    {{ $lineDiscName ?? 'Discount' }} ({{ $bKindLabel }})
+                                                </span>
+                                            @endif
                                             <input type="hidden" name="items[{{ $item->id }}][id]" value="{{ $item->id }}">
                                         </td>
                                         <td>
                                             @if($item->pricing_mode === 'weight')
-                                                <input type="number" step="0.01" min="0" name="items[{{ $item->id }}][weight_kg]" value="{{ $item->weight_kg }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}">
+                                                <input type="number" step="0.01" min="0" name="items[{{ $item->id }}][weight_kg]" value="{{ $item->weight_kg }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
                                             @else
-                                                <input type="number" step="1" min="0" name="items[{{ $item->id }}][quantity]" value="{{ $item->quantity }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}">
+                                                <input type="number" step="1" min="0" name="items[{{ $item->id }}][quantity]" value="{{ $item->quantity }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
                                             @endif
                                         </td>
                                         <td>{{ $item->pricing_mode === 'weight' ? 'kg' : ($item->unit_name ?: 'item') }}</td>
                                         <td>
                                             <input type="text" class="form-control form-control-sm bg-light" value="{{ $unitDec }}" readonly tabindex="-1">
                                         </td>
-                                        <td class="text-end fw-semibold js-dp-line-total">{{ $currencyService->formatMinor((int) $item->line_total_minor, $booking->currency) }}</td>
+                                        <td class="text-end fw-semibold js-dp-line-total">
+                                            @if($lineDiscMinor > 0)
+                                                <del class="text-muted small me-1">{{ $currencyService->formatMinor($rawLineMinor, $booking->currency) }}</del>
+                                                <span class="text-success">{{ $currencyService->formatMinor(max(0, $rawLineMinor - $lineDiscMinor), $booking->currency) }}</span>
+                                            @else
+                                                {{ $currencyService->formatMinor((int) $item->line_total_minor, $booking->currency) }}
+                                            @endif
+                                        </td>
                                         <td>
                                             <input type="text" name="items[{{ $item->id }}][item_notes]" value="{{ $item->adjustment_reason }}" class="form-control form-control-sm" placeholder="Optional note">
                                         </td>
@@ -224,6 +281,31 @@
                     </div>
                 </div>
             @endforeach
+        </div>
+    </div>
+
+    @php
+        $dpFeesMinor = (int) $booking->service_fee_minor + (int) $booking->collection_delivery_fee_minor + (int) $booking->tip_amount_minor + (int) $booking->tax_minor;
+    @endphp
+    <div class="dp-card p-3 p-md-4 mb-3" style="background: #FFFDF7; border-color: #FDE68A;">
+        <h6 class="fw-bold mb-2" style="color: #171717;">Booking Price Summary</h6>
+        <div class="row g-2 small">
+            <div class="col-6 col-md-3">
+                <div class="text-muted">Original Items Subtotal</div>
+                <div class="fw-bold fs-6" id="dpSummaryOriginalSubtotal">-</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted">Applied Fresh Go Discount</div>
+                <div class="fw-bold fs-6 text-success" id="dpSummaryDiscount">-</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted">Service &amp; Delivery Fees</div>
+                <div class="fw-bold fs-6" id="dpSummaryFees">{{ $currencyService->formatMinor($dpFeesMinor, $booking->currency) }}</div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="text-muted">Estimated / Final Customer Total</div>
+                <div class="fw-bold fs-6 text-dark" id="dpSummaryFinalTotal">-</div>
+            </div>
         </div>
     </div>
 
@@ -302,12 +384,58 @@
     }
     $('.js-dp-service-select').each(function () { initSelect2($(this)); });
 
-    $(document).on('input change', '.js-dp-qty-input', function () {
-        const val = parseFloat($(this).val()) || 0;
-        const unitMinor = parseInt($(this).data('unit-minor'), 10) || 0;
+    const fixedFeesMinor = @json((int) $booking->service_fee_minor + (int) $booking->collection_delivery_fee_minor + (int) $booking->tip_amount_minor + (int) $booking->tax_minor);
+
+    function computeRowAmounts($input) {
+        const val = parseFloat($input.val()) || 0;
+        const unitMinor = parseInt($input.data('unit-minor'), 10) || 0;
         const lineMinor = Math.round(val * unitMinor);
-        $(this).closest('tr').find('.js-dp-line-total').text(currencyCode + ' ' + (lineMinor / Math.pow(10, decimals)).toFixed(decimals));
+        const discType = String($input.data('disc-type') || '');
+        const discVal = parseFloat($input.data('disc-val')) || 0;
+        const discScope = String($input.data('disc-scope') || 'per_line');
+        let discMinor = parseInt($input.data('disc-minor'), 10) || 0;
+        const pow = Math.pow(10, decimals);
+
+        if (discType === 'percentage' && discVal > 0) {
+            discMinor = Math.min(lineMinor, Math.round(lineMinor * (discVal / 100)));
+        } else if (discType === 'fixed' && discVal > 0) {
+            const fixedMinor = Math.round(discVal * pow);
+            discMinor = Math.min(lineMinor, discScope === 'per_unit' ? Math.round(fixedMinor * Math.max(1, val)) : fixedMinor);
+        } else {
+            discMinor = Math.min(lineMinor, discMinor);
+        }
+        return { lineMinor, discMinor, netMinor: Math.max(0, lineMinor - discMinor), pow };
+    }
+
+    function recalcBookingSummary() {
+        const pow = Math.pow(10, decimals);
+        let totalGross = 0;
+        let totalDisc = 0;
+        $('.js-dp-qty-input').each(function () {
+            const amt = computeRowAmounts($(this));
+            totalGross += amt.lineMinor;
+            totalDisc += amt.discMinor;
+        });
+        const finalMinor = Math.max(0, totalGross - totalDisc + fixedFeesMinor);
+        $('#dpSummaryOriginalSubtotal').text(currencyCode + ' ' + (totalGross / pow).toFixed(decimals));
+        $('#dpSummaryDiscount').text('-' + currencyCode + ' ' + (totalDisc / pow).toFixed(decimals));
+        $('#dpSummaryFinalTotal').text(currencyCode + ' ' + (finalMinor / pow).toFixed(decimals));
+    }
+
+    $(document).on('input change', '.js-dp-qty-input', function () {
+        const amt = computeRowAmounts($(this));
+        const $cell = $(this).closest('tr').find('.js-dp-line-total');
+        if (amt.discMinor > 0 && amt.lineMinor > 0) {
+            const origFmt = currencyCode + ' ' + (amt.lineMinor / amt.pow).toFixed(decimals);
+            const finalFmt = currencyCode + ' ' + (amt.netMinor / amt.pow).toFixed(decimals);
+            $cell.html('<del class="text-muted small me-1">' + origFmt + '</del><span class="text-success">' + finalFmt + '</span>');
+        } else {
+            $cell.text(currencyCode + ' ' + (amt.lineMinor / amt.pow).toFixed(decimals));
+        }
+        recalcBookingSummary();
     });
+
+    recalcBookingSummary();
 
     $(document).on('click', '.js-dp-remove-existing-item', function () {
         const itemId = $(this).data('item-id');
@@ -317,6 +445,7 @@
         if ($tbody.find('tr').length === 0) {
             $tbody.append('<tr class="js-dp-empty-row"><td colspan="7" class="text-muted py-2">No items added yet.</td></tr>');
         }
+        recalcBookingSummary();
     });
 
     $(document).on('click', '.js-dp-remove-new-item', function () {
@@ -325,6 +454,7 @@
         if ($tbody.find('tr').length === 0) {
             $tbody.append('<tr class="js-dp-empty-row"><td colspan="7" class="text-muted py-2">No items added yet.</td></tr>');
         }
+        recalcBookingSummary();
     });
 
     $(document).on('click', '.js-dp-add-service', function () {
@@ -340,17 +470,26 @@
         const unit = $opt.data('unit');
         const unitMinor = parseInt($opt.data('price-minor'), 10) || 0;
         const unitDec = $opt.data('price-dec');
+        const discName = String($opt.data('disc-name') || '');
+        const discType = String($opt.data('disc-type') || '');
+        const discVal = parseFloat($opt.data('disc-val')) || 0;
+        const discScope = String($opt.data('disc-scope') || 'per_line');
         const idx = newItemIndex++;
 
         const $tbody = $card.find('.js-dp-items-tbody');
         $tbody.find('.js-dp-empty-row').remove();
 
+        const discAttrs = ' data-disc-minor="0" data-disc-type="' + $('<span>').text(discType).html() + '" data-disc-val="' + discVal + '" data-disc-scope="' + $('<span>').text(discScope).html() + '"';
         const qtyInput = mode === 'weight'
-            ? '<input type="number" step="0.01" min="0.01" name="new_items[' + idx + '][weight_kg]" value="1.00" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '">'
-            : '<input type="number" step="1" min="1" name="new_items[' + idx + '][quantity]" value="1" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '">';
+            ? '<input type="number" step="0.01" min="0.01" name="new_items[' + idx + '][weight_kg]" value="1.00" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '"' + discAttrs + '>'
+            : '<input type="number" step="1" min="1" name="new_items[' + idx + '][quantity]" value="1" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '"' + discAttrs + '>';
 
+        const kindLabel = discType === 'percentage'
+            ? (String(discVal).replace(/\.00$/, '') + '%')
+            : ('Flat ' + currencyCode + ' ' + discVal.toFixed(decimals));
+        const discBadgeHtml = discName ? ' <span class="badge rounded-pill text-dark ms-1" style="background: #FFC629; font-size: 0.68rem;">' + $('<span>').text(discName + ' (' + kindLabel + ')').html() + '</span>' : '';
         const rowHtml = '<tr>'
-            + '<td class="fw-semibold text-dark">' + $('<span>').text(name).html()
+            + '<td class="fw-semibold text-dark">' + $('<span>').text(name).html() + discBadgeHtml
             + '<input type="hidden" name="new_items[' + idx + '][service_id]" value="' + svcId + '"></td>'
             + '<td>' + qtyInput + '</td>'
             + '<td>' + $('<span>').text(unit).html() + '</td>'
@@ -359,7 +498,9 @@
             + '<td><input type="text" name="new_items[' + idx + '][item_notes]" class="form-control form-control-sm" placeholder="Optional note"></td>'
             + '<td class="text-end"><button type="button" class="btn btn-xs btn-outline-danger js-dp-remove-new-item">Remove</button></td>'
             + '</tr>';
-        $tbody.append(rowHtml);
+        const $newRow = $(rowHtml);
+        $tbody.append($newRow);
+        $newRow.find('.js-dp-qty-input').trigger('change');
     });
 
     // Global "+ Add Service Category"

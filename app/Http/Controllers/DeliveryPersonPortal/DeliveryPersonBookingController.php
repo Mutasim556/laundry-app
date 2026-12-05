@@ -347,7 +347,10 @@ class DeliveryPersonBookingController extends Controller
                 : back()->withErrors(['otp' => $e->getMessage()]);
         }
 
-        $msg = 'Collection verification code sent to the customer email.';
+        $otpModeService = app(\App\Services\CustomerLoginOtpSettingService::class);
+        $msg = $otpModeService->isTestingModeActive()
+            ? 'Testing Mode Active: Use testing OTP ' . $otpModeService->getTestOtpCode() . ' (no email sent).'
+            : 'Collection verification code sent to the customer email.';
 
         return $request->expectsJson()
             ? response()->json(['success' => true, 'message' => $msg, 'expires_at' => $otp->expires_at->toIso8601String()])

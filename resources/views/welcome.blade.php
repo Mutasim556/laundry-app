@@ -315,6 +315,7 @@
         .fg-carousel-viewport {
             overflow: hidden;
             width: 100%;
+            padding-top: 10px;
         }
         .fg-carousel-track {
             display: flex;
@@ -383,6 +384,63 @@
             width: 60px;
             height: 60px;
             border-radius: 18px;
+        }
+        .fg-svc-card,
+        .fg-cat-card {
+            position: relative;
+            overflow: visible !important;
+        }
+        @keyframes fgRibbonBob {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(3px); }
+        }
+        @keyframes fgRibbonShimmer {
+            0% { transform: translateX(-140%) skewX(-20deg); }
+            55%, 100% { transform: translateX(180%) skewX(-20deg); }
+        }
+        .fg-discount-ribbon {
+            position: absolute;
+            top: -8px;
+            right: 16px;
+            width: 40px;
+            padding: 10px 3px 20px;
+            background: linear-gradient(180deg, #0038FF 0%, #0EA5E9 100%);
+            color: #FFFFFF;
+            font-size: 0.62rem;
+            font-weight: 800;
+            line-height: 1.15;
+            text-align: center;
+            z-index: 3;
+            overflow: hidden;
+            clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+            filter: drop-shadow(0 4px 8px rgba(0, 56, 255, 0.28));
+            animation: fgRibbonBob 2.8s ease-in-out infinite;
+        }
+        .fg-discount-ribbon::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+            animation: fgRibbonShimmer 3.2s ease-in-out infinite;
+            pointer-events: none;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .fg-discount-ribbon,
+            .fg-discount-ribbon::after {
+                animation: none !important;
+            }
+        }
+        .fg-discount-ribbon-fold {
+            position: absolute;
+            top: -8px;
+            right: 8px;
+            width: 0;
+            height: 0;
+            border-style: solid;
+            border-width: 8px 0 0 8px;
+            border-color: transparent transparent transparent #001B80;
+            z-index: 2;
+        }
             background-color: #FFF8E5;
             display: inline-flex;
             align-items: center;
@@ -677,8 +735,27 @@
                                  tabindex="0">
                                 <div class="fg-carousel-track">
                                     @foreach ($categories as $cat)
+                                        @php
+                                            $hpDiscSvc = $hpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                            $hpActiveDiscounts = $hpActiveDiscounts ?? $hpDiscSvc->getActiveDiscounts();
+                                            $hpCatBadge = !empty($cat['id']) ? $hpDiscSvc->evaluateCategoryBadge((int) $cat['id'], null, $hpActiveDiscounts) : null;
+                                        @endphp
                                         <div class="fg-carousel-slide">
-                                            <a href="{{ route('services.index', ['category' => $cat['slug']]) }}" class="fg-cat-card">
+                                            <a href="{{ route('services.index', ['category' => $cat['slug']]) }}" class="fg-cat-card position-relative">
+                                                @if ($hpCatBadge)
+                                                    <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                                                    <span class="fg-discount-ribbon">
+                                                        @if (str_contains($hpCatBadge['badge_text'], '%'))
+                                                            {{ trim(str_replace('OFF', '', $hpCatBadge['badge_text'])) }}
+                                                            <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                                                        @else
+                                                            @php $rParts = explode(' ', trim(str_replace('OFF', '', $hpCatBadge['badge_text']))); @endphp
+                                                            <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                                                            <span>{{ $rParts[1] ?? '' }}</span>
+                                                            <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                                                        @endif
+                                                    </span>
+                                                @endif
                                                 <div class="fg-cat-icon">
                                                     <img src="{{ $cat['image_url'] }}" alt="{{ $cat['name'] }}" loading="lazy">
                                                 </div>
@@ -694,8 +771,27 @@
                         @else
                             <div class="row g-3">
                                 @foreach ($categories as $cat)
+                                    @php
+                                        $hpDiscSvc = $hpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                        $hpActiveDiscounts = $hpActiveDiscounts ?? $hpDiscSvc->getActiveDiscounts();
+                                        $hpCatBadge = !empty($cat['id']) ? $hpDiscSvc->evaluateCategoryBadge((int) $cat['id'], null, $hpActiveDiscounts) : null;
+                                    @endphp
                                     <div class="col-6 col-md-4 col-xl-{{ 12 / max(2, min(4, (int) ($catCfg['desktop_per_view'] ?? 4))) }}">
-                                        <a href="{{ route('services.index', ['category' => $cat['slug']]) }}" class="fg-cat-card">
+                                        <a href="{{ route('services.index', ['category' => $cat['slug']]) }}" class="fg-cat-card position-relative">
+                                            @if ($hpCatBadge)
+                                                <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                                                <span class="fg-discount-ribbon">
+                                                    @if (str_contains($hpCatBadge['badge_text'], '%'))
+                                                        {{ trim(str_replace('OFF', '', $hpCatBadge['badge_text'])) }}
+                                                        <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                                                    @else
+                                                        @php $rParts = explode(' ', trim(str_replace('OFF', '', $hpCatBadge['badge_text']))); @endphp
+                                                        <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                                                        <span>{{ $rParts[1] ?? '' }}</span>
+                                                        <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                                                    @endif
+                                                </span>
+                                            @endif
                                             <div class="fg-cat-icon">
                                                 <img src="{{ $cat['image_url'] }}" alt="{{ $cat['name'] }}" loading="lazy">
                                             </div>
@@ -809,9 +905,28 @@
                                  tabindex="0">
                                 <div class="fg-carousel-track">
                                     @foreach ($services as $item)
-                                        @php $svc = $item['model']; @endphp
+                                        @php
+                                            $svc = $item['model'];
+                                            $hpDiscSvc = $hpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                            $hpActiveDiscounts = $hpActiveDiscounts ?? $hpDiscSvc->getActiveDiscounts();
+                                            $hpSvcBadge = $svc->price !== null ? $hpDiscSvc->evaluateServiceBadge($svc, $svc->currency_code ?? null, $hpActiveDiscounts) : null;
+                                        @endphp
                                         <div class="fg-carousel-slide">
-                                            <a href="{{ $item['url'] }}" class="fg-svc-card">
+                                            <a href="{{ $item['url'] }}" class="fg-svc-card position-relative">
+                                                @if ($hpSvcBadge)
+                                                    <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                                                    <span class="fg-discount-ribbon">
+                                                        @if (str_contains($hpSvcBadge['badge_text'], '%'))
+                                                            {{ trim(str_replace('OFF', '', $hpSvcBadge['badge_text'])) }}
+                                                            <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                                                        @else
+                                                            @php $rParts = explode(' ', trim(str_replace('OFF', '', $hpSvcBadge['badge_text']))); @endphp
+                                                            <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                                                            <span>{{ $rParts[1] ?? '' }}</span>
+                                                            <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                                                        @endif
+                                                    </span>
+                                                @endif
                                                 <div class="fg-svc-media">
                                                     <img src="{{ $item['image_url'] }}" alt="{{ $item['name'] }}" class="{{ $item['is_photo'] ? 'fg-svc-photo' : 'fg-svc-icon' }}" loading="lazy">
                                                 </div>
@@ -826,12 +941,17 @@
                                                         {{ \Illuminate\Support\Str::limit($item['description'], 78) }}
                                                     </p>
                                                 </div>
-                                                <div class="d-flex align-items-center justify-content-center justify-content-md-between gap-3 pt-3 mt-3 border-top">
-                                                    <div>
+                                                <div class="d-flex align-items-center justify-content-center justify-content-md-between gap-2 pt-3 mt-3 border-top">
+                                                    <div class="d-flex align-items-center flex-nowrap gap-1 text-nowrap" style="min-width: 0;">
                                                         @if ($svc->price !== null)
-                                                            <span class="fw-bold fs-6" style="color: #171717;">{{ formatMoney($svc->price, $svc->currency_code ?? null) }}</span>
-                                                            @if ($svc->unit?->name)
-                                                                <span class="small" style="color: #64748B;">/ {{ $svc->unit->name }}</span>
+                                                            @if ($hpSvcBadge)
+                                                                <span class="fw-bold fs-6 text-success">{{ $hpSvcBadge['discounted_price_formatted'] }}</span>
+                                                                <del class="small text-muted">{{ $hpSvcBadge['original_price_formatted'] }}</del>
+                                                            @else
+                                                                <span class="fw-bold fs-6" style="color: #171717;">{{ formatMoney($svc->price, $svc->currency_code ?? null) }}</span>
+                                                            @endif
+                                                            @if ($svc->unit)
+                                                                <span class="small" style="color: #64748B;">/ {{ $svc->unit->short_name ?: $svc->unit->name }}</span>
                                                             @endif
                                                         @else
                                                             <span class="small fw-semibold" style="color: #64748B;">See catalog</span>
@@ -849,9 +969,28 @@
                         @else
                             <div class="row g-3">
                                 @foreach ($services as $item)
-                                    @php $svc = $item['model']; @endphp
+                                    @php
+                                        $svc = $item['model'];
+                                        $hpDiscSvc = $hpDiscSvc ?? app(\App\Services\DiscountPricingService::class);
+                                        $hpActiveDiscounts = $hpActiveDiscounts ?? $hpDiscSvc->getActiveDiscounts();
+                                        $hpSvcBadge = $svc->price !== null ? $hpDiscSvc->evaluateServiceBadge($svc, $svc->currency_code ?? null, $hpActiveDiscounts) : null;
+                                    @endphp
                                     <div class="col-12 col-sm-6 col-xl-{{ 12 / max(2, min(4, (int) ($svcCfg['desktop_per_view'] ?? 4))) }}">
-                                        <a href="{{ $item['url'] }}" class="fg-svc-card">
+                                        <a href="{{ $item['url'] }}" class="fg-svc-card position-relative">
+                                            @if ($hpSvcBadge)
+                                                <span class="fg-discount-ribbon-fold" aria-hidden="true"></span>
+                                                <span class="fg-discount-ribbon">
+                                                    @if (str_contains($hpSvcBadge['badge_text'], '%'))
+                                                        {{ trim(str_replace('OFF', '', $hpSvcBadge['badge_text'])) }}
+                                                        <small style="display:block;font-size:0.5rem;font-weight:700;">OFF</small>
+                                                    @else
+                                                        @php $rParts = explode(' ', trim(str_replace('OFF', '', $hpSvcBadge['badge_text']))); @endphp
+                                                        <small style="display:block;font-size:0.5rem;font-weight:700;">{{ $rParts[0] ?? '' }}</small>
+                                                        <span>{{ $rParts[1] ?? '' }}</span>
+                                                        <small style="display:block;font-size:0.48rem;font-weight:700;">OFF</small>
+                                                    @endif
+                                                </span>
+                                            @endif
                                             <div class="fg-svc-media">
                                                 <img src="{{ $item['image_url'] }}" alt="{{ $item['name'] }}" class="{{ $item['is_photo'] ? 'fg-svc-photo' : 'fg-svc-icon' }}" loading="lazy">
                                             </div>
@@ -867,11 +1006,16 @@
                                                 </p>
                                             </div>
                                             <div class="d-flex align-items-center justify-content-center justify-content-md-between gap-3 pt-3 mt-3 border-top">
-                                                <div>
+                                                <div class="d-flex align-items-center flex-nowrap gap-1 text-nowrap" style="min-width: 0;">
                                                     @if ($svc->price !== null)
-                                                        <span class="fw-bold fs-6" style="color: #171717;">{{ formatMoney($svc->price, $svc->currency_code ?? null) }}</span>
-                                                        @if ($svc->unit?->name)
-                                                            <span class="small" style="color: #64748B;">/ {{ $svc->unit->name }}</span>
+                                                        @if ($hpSvcBadge)
+                                                            <span class="fw-bold fs-6 text-success">{{ $hpSvcBadge['discounted_price_formatted'] }}</span>
+                                                            <del class="small text-muted">{{ $hpSvcBadge['original_price_formatted'] }}</del>
+                                                        @else
+                                                            <span class="fw-bold fs-6" style="color: #171717;">{{ formatMoney($svc->price, $svc->currency_code ?? null) }}</span>
+                                                        @endif
+                                                        @if ($svc->unit)
+                                                            <span class="small" style="color: #64748B;">/ {{ $svc->unit->short_name ?: $svc->unit->name }}</span>
                                                         @endif
                                                     @else
                                                         <span class="small fw-semibold" style="color: #64748B;">See catalog</span>

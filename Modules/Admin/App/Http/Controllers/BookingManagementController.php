@@ -1635,6 +1635,10 @@ class BookingManagementController extends Controller
                 ? ('Covers ' . ($row['matched_postcode'] ?? $customerPostcode))
                 : 'Manual Assignment';
 
+            $resolvedRate = $person
+                ? $logistics->resolveSuggestedRateForAssignment($booking, $person, $assignmentType)
+                : ['suggested_minor' => 0, 'source' => 'fallback_50_pct', 'label' => '50% Fallback', 'note' => 'Defaulting to 50% of booking delivery fee'];
+
             $results[] = [
                 'id' => $row['id'],
                 'text' => "{$row['full_name']} ({$row['code']}) — {$badge}",
@@ -1647,6 +1651,12 @@ class BookingManagementController extends Controller
                 'matched_postcode' => $row['matched_postcode'],
                 'covered_postcodes' => $postcodesList,
                 'active_assignments_count' => (int) $row['active_assignments_count'],
+                'per_collection_rate_minor' => $row['per_collection_rate_minor'],
+                'per_delivery_rate_minor' => $row['per_delivery_rate_minor'],
+                'suggested_rate_minor' => $resolvedRate['suggested_minor'],
+                'rate_source' => $resolvedRate['source'],
+                'rate_source_label' => $resolvedRate['label'],
+                'rate_note' => $resolvedRate['note'],
             ];
         }
 

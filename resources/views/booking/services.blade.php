@@ -120,6 +120,9 @@
                                     ?? ($savedItem['special_request'] ?? '');
 
                                 $hasExistingRequest = trim((string) $currentSpecialRequest) !== '';
+                                $discSvc = $discSvc ?? app(\App\Services\DiscountPricingService::class);
+                                $activeDiscList = $activeDiscList ?? $discSvc->getActiveDiscounts();
+                                $catBadge = $discSvc->evaluateCategoryBadge((int) $sid, null, $activeDiscList);
                             @endphp
 
                             <div class="booking-service-card {{ $isSelected ? 'is-selected' : '' }}"
@@ -149,12 +152,28 @@
                                     </div>
 
                                     <div class="service-card-info">
-                                        <h2 class="service-card-heading">{{ $service->name }}</h2>
+                                        <h2 class="service-card-heading">
+                                            {{ $service->name }}
+                                            @if ($catBadge)
+                                                <span class="badge rounded-pill text-dark fw-bold ms-1" style="background: #FFC629; font-size: 0.7rem;">{{ $catBadge['badge_text'] }}</span>
+                                            @endif
+                                        </h2>
                                         <p class="service-card-subtext"
                                            data-service-subtitle="{{ $sid }}"
                                            data-default-subtitle="{{ $service->subtitle }}">
                                             @if ($service->is_wash_fold && $isSelected && $selectedWashOptObj)
-                                                {{ $selectedWashOptObj->name }} added ({{ formatMoney($selectedWashOptObj->price) }} / {{ $selectedWashOptObj->unit_name }})
+                                                @php
+                                                    $selOptEval = $discSvc->evaluateLine([
+                                                        'service_id' => $selectedWashOptObj->id,
+                                                        'item_category_id' => $sid,
+                                                        'line_subtotal_minor' => app(\App\Services\CurrencyService::class)->toMinor((float) $selectedWashOptObj->price),
+                                                        'units' => 1.0,
+                                                    ], $activeDiscList, app(\App\Services\CurrencyService::class)->code());
+                                                    $selShownPrice = ($selOptEval['discount_amount_minor'] ?? 0) > 0
+                                                        ? app(\App\Services\CurrencyService::class)->formatMinor($selOptEval['final_line_minor'])
+                                                        : formatMoney($selectedWashOptObj->price);
+                                                @endphp
+                                                {{ $selectedWashOptObj->name }} added ({{ $selShownPrice }} / {{ $selectedWashOptObj->unit_name }})
                                             @else
                                                 {{ $service->subtitle }}
                                             @endif
@@ -222,9 +241,30 @@
                                                                {{ $isOptChecked ? 'checked' : '' }}
                                                                {{ $isSelected ? '' : 'disabled' }}>
                                                         <div class="wash-radio-content flex-grow-1">
-                                                            <div class="d-flex align-items-center justify-content-between gap-2">
-                                                                <span class="wash-radio-name">{{ $washOpt->name }}</span>
-                                                                <span class="wash-radio-price">{{ formatMoney($washOpt->price) }}<small>/{{ $washOpt->unit_name }}</small></span>
+                                                            @php
+                                                                $optBadge = $discSvc->evaluateLine([
+                                                                    'service_id' => $optId,
+                                                                    'item_category_id' => $sid,
+                                                                    'line_subtotal_minor' => app(\App\Services\CurrencyService::class)->toMinor((float) $washOpt->price),
+                                                                    'units' => 1.0,
+                                                                ], $activeDiscList, app(\App\Services\CurrencyService::class)->code());
+                                                            @endphp
+                                                            <div class="d-flex flex-column gap-1">
+                                                                <div class="d-flex align-items-center justify-content-between gap-2">
+                                                                    <span class="wash-radio-name">{{ $washOpt->name }}</span>
+                                                                    @if (($optBadge['discount_amount_minor'] ?? 0) > 0)
+                                                                        <span class="badge rounded-pill text-dark fw-bold flex-shrink-0" style="background: #FFC629; font-size: 0.65rem;">{{ $optBadge['badge_text'] }}</span>
+                                                                    @endif
+                                                                </div>
+                                                                <div class="wash-radio-price d-flex align-items-baseline flex-nowrap gap-1 text-nowrap">
+                                                                    @if (($optBadge['discount_amount_minor'] ?? 0) > 0)
+                                                                        <strong class="text-success">{{ app(\App\Services\CurrencyService::class)->formatMinor($optBadge['final_line_minor']) }}</strong>
+                                                                        <del class="text-muted small">{{ formatMoney($washOpt->price) }}</del>
+                                                                    @else
+                                                                        {{ formatMoney($washOpt->price) }}
+                                                                    @endif
+                                                                    <small>/{{ $washOpt->unit_name }}</small>
+                                                                </div>
                                                             </div>
                                                             <span class="wash-radio-desc">{{ $washOpt->description }}</span>
                                                         </div>

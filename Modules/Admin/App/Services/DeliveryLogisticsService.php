@@ -181,6 +181,45 @@ class DeliveryLogisticsService
             ->all();
     }
 
+    public function resolveSuggestedRateForAssignment(Booking $booking, DeliveryPerson $person, string $type): array
+    {
+        $halfSplit = BookingFinancialSettlementService::splitMinorHalf((int) ($booking->collection_delivery_fee_minor ?? 0));
+
+        if ($type === DeliveryAssignment::TYPE_CUSTOMER_COLLECTION) {
+            if ($person->per_collection_rate_minor !== null && (int) $person->per_collection_rate_minor > 0) {
+                return [
+                    'suggested_minor' => (int) $person->per_collection_rate_minor,
+                    'source' => 'profile_collection_rate',
+                    'label' => 'Profile Rate',
+                    'note' => "Using Delivery Person's Per-Collection Rate",
+                ];
+            }
+
+            return [
+                'suggested_minor' => max(0, (int) $halfSplit['collection']),
+                'source' => 'fallback_50_pct',
+                'label' => '50% Fallback',
+                'note' => 'No Collection Rate configured — defaulting to 50% of booking delivery fee',
+            ];
+        }
+
+        if ($person->per_delivery_rate_minor !== null && (int) $person->per_delivery_rate_minor > 0) {
+            return [
+                'suggested_minor' => (int) $person->per_delivery_rate_minor,
+                'source' => 'profile_delivery_rate',
+                'label' => 'Profile Rate',
+                'note' => "Using Delivery Person's Per-Delivery Rate",
+            ];
+        }
+
+        return [
+            'suggested_minor' => max(0, (int) $halfSplit['final']),
+            'source' => 'fallback_50_pct',
+            'label' => '50% Fallback',
+            'note' => 'No Delivery Rate configured — defaulting to 50% of booking delivery fee',
+        ];
+    }
+
     /**
      * Assign a delivery person to a booking leg (Customer Collection or Final Delivery).
      *
@@ -227,7 +266,7 @@ class DeliveryLogisticsService
         $storeAddress = $this->formatStoreAddress($store);
         $storePostcode = $store?->postcode;
 
-        $defaultDeliverySplit = BookingFinancialSettlementService::splitMinorHalf((int) ($booking->collection_delivery_fee_minor ?? 0));
+        $resolvedRate = $this->resolveSuggestedRateForAssignment($booking, $person, $type);
         $tipSplit = BookingFinancialSettlementService::splitMinorHalf((int) ($booking->tip_amount_minor ?? 0));
 
         if ($type === DeliveryAssignment::TYPE_CUSTOMER_COLLECTION) {
@@ -235,14 +274,14 @@ class DeliveryLogisticsService
             $pickupPostcode = $customerInfo['postcode'];
             $destinationLocation = $storeAddress;
             $destinationPostcode = $storePostcode;
-            $defaultRateMinor = $defaultDeliverySplit['collection'];
+            $defaultRateMinor = $resolvedRate['suggested_minor'];
             $tipShareMinor = $tipSplit['collection'];
         } else {
             $pickupLocation = $storeAddress;
             $pickupPostcode = $storePostcode;
             $destinationLocation = $customerInfo['address'];
             $destinationPostcode = $customerInfo['postcode'];
-            $defaultRateMinor = $defaultDeliverySplit['final'];
+            $defaultRateMinor = $resolvedRate['suggested_minor'];
             $tipShareMinor = $tipSplit['final'];
         }
 

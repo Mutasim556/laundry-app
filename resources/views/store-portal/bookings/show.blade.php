@@ -214,6 +214,19 @@
                     <span style="color: #475569;">Eligible Service Items</span>
                     <strong style="color: #171717;">{{ $currencyService->formatMinor((int) $storeEarning->eligible_service_amount_minor, $storeEarning->currency) }}</strong>
                 </div>
+                @if((int) ($pricingSummary['discount_minor'] ?? 0) > 0)
+                <div class="d-flex justify-content-between small mb-2">
+                    <span style="color: #475569;">Applied Discount @if(!empty($booking->discount_snapshot['promotions'][0]['name']))({{ $booking->discount_snapshot['promotions'][0]['name'] }})@endif</span>
+                    <strong class="text-success">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</strong>
+                </div>
+                <div class="mb-2">
+                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Fresh Go Promotion — Store Earnings Unaffected</span>
+                </div>
+                <div class="d-flex justify-content-between small mb-2">
+                    <span style="color: #475569;">Final Customer Amount</span>
+                    <strong style="color: #171717;">{{ $currencyService->formatMinor($spTotalMinor, $booking->currency) }}</strong>
+                </div>
+                @endif
                 <div class="d-flex justify-content-between small mb-2">
                     <span style="color: #475569;">Platform Commission ({{ number_format((float) $storeEarning->commission_rate, 2) }}%)</span>
                     <strong class="text-danger">-{{ $currencyService->formatMinor((int) $storeEarning->commission_amount_minor, $storeEarning->currency) }}</strong>
@@ -234,6 +247,15 @@
                     <span style="color: #475569;">Eligible Service Items</span>
                     <strong style="color: #171717;">{{ $currencyService->formatMinor((int) ($pricingSummary['items_subtotal_minor'] ?? 0), $booking->currency) }}</strong>
                 </div>
+                @if((int) ($pricingSummary['discount_minor'] ?? 0) > 0)
+                <div class="d-flex justify-content-between small mb-2">
+                    <span style="color: #475569;">Applied Discount @if(!empty($booking->discount_snapshot['promotions'][0]['name']))({{ $booking->discount_snapshot['promotions'][0]['name'] }})@endif</span>
+                    <strong class="text-success">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</strong>
+                </div>
+                <div class="mb-2">
+                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Fresh Go Promotion — Store Earnings Unaffected</span>
+                </div>
+                @endif
                 <div class="d-flex justify-content-between small mb-2">
                     <span style="color: #475569;">Final Booking Amount</span>
                     <strong style="color: #171717;">{{ $currencyService->formatMinor($spTotalMinor, $booking->currency) }}</strong>

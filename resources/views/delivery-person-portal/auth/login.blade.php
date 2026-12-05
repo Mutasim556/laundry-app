@@ -31,12 +31,12 @@
         @csrf
         <div class="mb-3">
             <label class="form-label small fw-semibold">Email or Phone Number</label>
-            <input type="text" name="login" value="{{ old('login') }}" class="form-control" required autofocus placeholder="driver@example.com or +447700900111">
+            <input type="text" name="login" value="{{ old('login', 'amelia.clarke.demo@example.com') }}" class="form-control" required autofocus placeholder="driver@example.com or +447700900111">
         </div>
         <div class="mb-3">
             <label class="form-label small fw-semibold">Password</label>
             <div class="input-group">
-                <input type="password" id="dpPasswordInput" name="password" class="form-control" required>
+                <input type="password" id="dpPasswordInput" name="password" value="Driver2026" class="form-control" required>
                 <button type="button" class="btn btn-outline-secondary" onclick="const i=document.getElementById('dpPasswordInput');i.type=i.type==='password'?'text':'password';">
                     <i class="mdi mdi-eye-outline"></i>
                 </button>
