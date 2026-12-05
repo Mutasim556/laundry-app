@@ -208,6 +208,17 @@
                     </div>
 
                     <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span id="custCancelActionWrap">
+                            @if(!empty($cancelEligibility['allowed']))
+                                <button type="button" id="custOpenCancelBtn" class="btn btn-sm btn-outline-danger fw-semibold px-3 rounded-pill" data-bs-toggle="modal" data-bs-target="#custCancelModal">
+                                    Cancel Booking
+                                </button>
+                            @elseif(!in_array($booking->booking_status, [\App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED], true))
+                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" disabled title="{{ $cancelEligibility['reason'] ?? 'Cancellation unavailable.' }}">
+                                    Cancel Booking
+                                </button>
+                            @endif
+                        </span>
                         <span id="orderTopStatusBadge" class="badge rounded-pill px-3 py-2 fw-semibold" style="{{ $statusStyle }}">
                             {{ $bookingStatusLabel }}
                         </span>
@@ -1187,5 +1198,82 @@
         @endif
     })();
     </script>
+<!-- Customer Cancel Booking Modal -->
+<div class="modal fade" id="custCancelModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header" style="background: #FEF2F2;">
+                <h6 class="modal-title fw-bold text-danger">Cancel Your Booking?</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="custCancelForm" method="POST" action="{{ route('orders.cancel', $booking->reference) }}">
+                @csrf
+                <div class="modal-body small">
+                    <p class="mb-2">Are you sure you want to cancel booking <strong>{{ $booking->reference }}</strong>? This action cannot be undone.</p>
+                    <div id="custCancelError" class="alert alert-danger py-2 d-none"></div>
+                    <div class="mb-3">
+                        <label for="custCancelReason" class="form-label fw-semibold">Cancellation Reason <span class="text-danger">*</span></label>
+                        <select id="custCancelReason" name="reason" class="form-select form-select-sm" required>
+                            <option value="Plans Changed">Plans Changed</option>
+                            <option value="Booked by Mistake">Booked by Mistake</option>
+                            <option value="Schedule Issue">Schedule Issue</option>
+                            <option value="No Longer Needed">No Longer Needed</option>
+                            <option value="Other">Other</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="custCancelNotes" class="form-label fw-semibold">Additional Notes (Optional)</label>
+                        <textarea id="custCancelNotes" name="notes" rows="2" class="form-control form-control-sm" placeholder="Optional details..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Keep Booking</button>
+                    <button type="submit" id="custCancelSubmitBtn" class="btn btn-sm btn-danger fw-semibold">Confirm Cancellation</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.getElementById('custCancelForm')?.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = document.getElementById('custCancelSubmitBtn');
+    const err = document.getElementById('custCancelError');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Cancelling...';
+    err.classList.add('d-none');
+
+    try {
+        const res = await fetch(this.action, {
+            method: 'POST',
+            headers: {
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: new FormData(this),
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') {
+            throw new Error(data.message || 'Unable to cancel booking.');
+        }
+        bootstrap.Modal.getInstance(document.getElementById('custCancelModal'))?.hide();
+        document.getElementById('custCancelActionWrap').innerHTML = '';
+        const statusBadge = document.getElementById('orderTopStatusBadge');
+        if (statusBadge) {
+            statusBadge.textContent = 'Cancelled';
+            statusBadge.setAttribute('style', 'background-color: #FEE2E2; color: #B91C1C;');
+        }
+    } catch (ex) {
+        err.textContent = ex.message || 'Cancellation failed.';
+        err.classList.remove('d-none');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Confirm Cancellation';
+    }
+});
+</script>
 </body>
 </html>

@@ -674,6 +674,32 @@
 @endphp
 
 <div class="container-fluid py-3 bk-detail-page">
+@if(auth('admin')->user()?->can('manage-bookings') && !in_array($booking->booking_status, [\App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED], true))
+@php
+    $srService = app(\App\Services\BookingStageResetService::class);
+    $onlinePaymentLocked = $srService->hasVerifiedOnlinePayment($booking);
+@endphp
+<div class="card border-0 shadow-sm rounded-4 mb-3" style="border: 1px solid #FDE68A !important; background: linear-gradient(135deg, #FFFFFF 0%, #FFFDF7 100%);">
+    <div class="card-body p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h6 class="fw-bold mb-0" style="color: #171717;">Booking Stage Control</h6>
+            <div class="small text-muted">
+                Current Stage: <strong id="abCurrentStageLabel">{{ $booking->getStatusLabel() }}</strong>
+                &middot; Ref: <strong>{{ $booking->reference }}</strong>
+            </div>
+        </div>
+        @if($onlinePaymentLocked)
+            <button type="button" class="btn btn-sm btn-outline-secondary fw-semibold px-3" disabled title="This booking has a completed online payment. Returning to an earlier booking stage is not allowed.">
+                &#128274; Online Payment Verified &mdash; Stage Reset Locked
+            </button>
+        @else
+            <button type="button" id="abOpenStageResetModalBtn" class="btn btn-sm btn-outline-warning text-dark fw-semibold px-3">
+                &#8634; Stage Clear / Return to Previous Stage
+            </button>
+        @endif
+    </div>
+</div>
+@endif
     <!-- Top Compact Booking Header -->
     <div class="bk-header-card p-3 p-md-4 mb-3">
         <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
@@ -2244,9 +2270,190 @@
         </div>
     </div>
 </div>
+@if(auth('admin')->user()?->can('manage-bookings') && !in_array($booking->booking_status, [\App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED], true))
+<!-- Single-Modal Booking Stage Control -->
+<div class="modal fade" id="abStageResetModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow rounded-4">
+            <div class="modal-header border-bottom" style="background: #FFF8E5;">
+                <div>
+                    <h6 class="modal-title fw-bold mb-0">Booking Stage Control</h6>
+                    <div class="small text-muted">Return this booking to an earlier workflow stage.</div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge rounded-pill" style="background: #FEE2E2; color: #991B1B;">Stage Recovery</span>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+            </div>
+            <form id="abStageResetForm">
+                @csrf
+                <input type="hidden" id="abResetTargetStage" name="target_stage" value="">
+                <div class="modal-body p-3 p-md-4 small">
+                    <div id="abStageResetStepForm">
+                        <div class="mb-3">
+                            <div class="text-muted" style="font-size: 0.75rem;">Current booking stage ({{ $booking->reference }})</div>
+                            <div class="fw-bold fs-6 text-success">{{ $booking->getStatusLabel() }}</div>
+                        </div>
+
+                        <div class="fw-semibold mb-2">Select a stage to return to</div>
+                        <div id="abStageCardsGrid" class="row g-2 mb-3">
+                            <div class="col-12 text-muted">Loading available stages...</div>
+                        </div>
+
+                        <div class="fw-semibold mb-1">Impact Preview</div>
+                        <div id="abResetImpactBox" class="p-3 rounded-3 bg-light border mb-3 text-muted">
+                            Select a target stage above to preview affected records.
+                        </div>
+
+                        <div id="abStageResetErr" class="alert alert-danger py-2 d-none"></div>
+
+                        <div class="mb-3">
+                            <label for="abResetReason" class="form-label fw-semibold mb-1">Admin reason for reset <span class="text-danger">*</span></label>
+                            <textarea id="abResetReason" name="reason" rows="2" class="form-control form-control-sm" required placeholder="Explain why the booking stage needs correction..."></textarea>
+                        </div>
+
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" id="abResetConfirmCheck">
+                            <label class="form-check-label" for="abResetConfirmCheck">
+                                I understand that this action may affect linked operational records.
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="abStageResetStepSuccess" class="d-none text-center py-3">
+                        <div class="fs-4 fw-bold text-success mb-1">Booking Stage Updated Successfully</div>
+                        <div class="text-muted mb-3" id="abStageResetSuccessMsg"></div>
+                        <button type="button" class="btn btn-sm btn-dark px-4" onclick="window.location.reload()">Done</button>
+                    </div>
+                </div>
+                <div class="modal-footer border-top" id="abStageResetFooter">
+                    <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" id="abStageResetSubmitBtn" class="btn btn-sm btn-warning fw-bold px-3" disabled>Confirm Stage Reset</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+@endif
 @endsection
 
 @push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const openBtn = document.getElementById('abOpenStageResetModalBtn');
+    const modalEl = document.getElementById('abStageResetModal');
+    if (!openBtn || !modalEl) return;
+
+    const optionsUrl = @json(route('admin.bookings.stage-reset.options', $booking));
+    const previewUrl = @json(route('admin.bookings.stage-reset.preview', $booking));
+    const executeUrl = @json(route('admin.bookings.stage-reset.execute', $booking));
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+    const grid = document.getElementById('abStageCardsGrid');
+    const stageInput = document.getElementById('abResetTargetStage');
+    const impactBox = document.getElementById('abResetImpactBox');
+    const reasonEl = document.getElementById('abResetReason');
+    const confirmCheck = document.getElementById('abResetConfirmCheck');
+    const submitBtn = document.getElementById('abStageResetSubmitBtn');
+    const errBox = document.getElementById('abStageResetErr');
+    let previewAllowed = false;
+
+    function syncSubmitState() {
+        submitBtn.disabled = !(previewAllowed && stageInput.value && reasonEl.value.trim().length >= 3 && confirmCheck.checked);
+    }
+
+    async function selectStage(targetStage, btnEl) {
+        stageInput.value = targetStage;
+        previewAllowed = false;
+        syncSubmitState();
+        grid.querySelectorAll('.js-ab-modal-card').forEach(c => {
+            c.style.borderColor = '#E2E8F0';
+            c.style.background = '#F8FAFC';
+        });
+        if (btnEl) {
+            btnEl.style.borderColor = '#FFC629';
+            btnEl.style.background = '#FFF8E5';
+        }
+        impactBox.innerHTML = 'Checking impact...';
+        const res = await fetch(previewUrl, {
+            method: 'POST',
+            headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ target_stage: targetStage })
+        });
+        const data = await res.json();
+        const p = data.preview || {};
+        previewAllowed = !!p.allowed;
+        let html = (p.impacts || []).map(i => `<div><strong>${i.area}:</strong> <span class="badge bg-secondary">${i.status}</span> — ${i.detail}</div>`).join('');
+        if (!p.allowed && p.blocking_reason) {
+            html = `<div class="text-danger fw-semibold mb-1">${p.blocking_reason}</div>` + html;
+        }
+        impactBox.innerHTML = html;
+        syncSubmitState();
+    }
+
+    openBtn.addEventListener('click', async () => {
+        stageInput.value = '';
+        previewAllowed = false;
+        reasonEl.value = '';
+        confirmCheck.checked = false;
+        errBox.classList.add('d-none');
+        document.getElementById('abStageResetStepForm').classList.remove('d-none');
+        document.getElementById('abStageResetStepSuccess').classList.add('d-none');
+        document.getElementById('abStageResetFooter').classList.remove('d-none');
+        impactBox.innerHTML = 'Select a target stage above to preview affected records.';
+        grid.innerHTML = '<div class="col-12 text-muted">Loading available stages...</div>';
+        syncSubmitState();
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+
+        const res = await fetch(optionsUrl, { headers: { 'Accept': 'application/json' } });
+        const data = await res.json();
+        const opts = data.options || [];
+        if (!opts.length) {
+            grid.innerHTML = '<div class="col-12 text-muted">No earlier workflow stages available.</div>';
+            return;
+        }
+        grid.innerHTML = opts.map(o => `
+            <div class="col-12 col-sm-6">
+                <button type="button" class="w-100 text-start p-3 rounded-3 border js-ab-modal-card" data-stage="${o.value}" style="background:#F8FAFC; border-color:#E2E8F0 !important;">
+                    <div class="fw-bold text-dark">&#8634; Return to ${o.label}</div>
+                </button>
+            </div>
+        `).join('');
+        grid.querySelectorAll('.js-ab-modal-card').forEach(btn => {
+            btn.addEventListener('click', () => selectStage(btn.dataset.stage, btn));
+        });
+    });
+
+    reasonEl.addEventListener('input', syncSubmitState);
+    confirmCheck.addEventListener('change', syncSubmitState);
+
+    document.getElementById('abStageResetForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Resetting...';
+        errBox.classList.add('d-none');
+        try {
+            const res = await fetch(executeUrl, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' },
+                body: new FormData(this)
+            });
+            const data = await res.json();
+            if (!res.ok || data.status !== 'ok') throw new Error(data.message || 'Stage reset failed.');
+            document.getElementById('abStageResetStepForm').classList.add('d-none');
+            document.getElementById('abStageResetFooter').classList.add('d-none');
+            document.getElementById('abStageResetSuccessMsg').textContent = data.message || 'Booking stage updated.';
+            document.getElementById('abStageResetStepSuccess').classList.remove('d-none');
+        } catch (ex) {
+            errBox.textContent = ex.message || 'Stage reset failed.';
+            errBox.classList.remove('d-none');
+            syncSubmitState();
+        } finally {
+            submitBtn.textContent = 'Confirm Stage Reset';
+        }
+    });
+});
+</script>
 <script src="{{ asset('admin/dist/libs/select2/dist/js/select2.full.min.js') }}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
