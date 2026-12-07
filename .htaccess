@@ -1,0 +1,16 @@
+<IfModule mod_rewrite.c>
+    Options -Indexes
+    RewriteEngine On
+
+    # Return 404 for all dotfiles (.env, .htaccess, .git, etc.) and sensitive extensions
+    RewriteRule (^|/)\. - [R=404,L]
+    RewriteRule \.(env|sql|sql\.gz|bak|backup|old|log|ini|conf|swp|tmp)$ - [NC,R=404,L]
+
+    # Return 404 for all internal Laravel directories and root config files
+    RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor|node_modules|Modules)(/|$) - [NC,R=404,L]
+    RewriteRule ^(composer\.json|composer\.lock|package\.json|package-lock\.json|artisan|phpunit\.xml|vite\.config\.js|webpack\.mix\.js|server\.php|README\.md)$ - [NC,R=404,L]
+
+    # Route remaining requests into public/ (for subdirectory setups like XAMPP)
+    RewriteCond %{REQUEST_URI} !/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
