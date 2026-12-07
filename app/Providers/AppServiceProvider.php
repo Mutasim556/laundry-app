@@ -43,10 +43,13 @@ class AppServiceProvider extends ServiceProvider
         if (! $this->app->runningInConsole() && ! $this->app->runningUnitTests() && request()->hasHeader('host')) {
             $scheme = request()->isSecure() || request()->header('x-forwarded-proto') === 'https' ? 'https' : request()->getScheme();
             $host = request()->header('x-forwarded-host') ?: request()->getHttpHost();
-            if (is_string($host) && $host !== '') {
-                URL::forceScheme($scheme);
-                URL::forceRootUrl($scheme . '://' . $host);
+            $appPath = trim((string) parse_url((string) config('app.url'), PHP_URL_PATH), '/');
+            $baseUrl = $scheme . '://' . $host;
+            if ($appPath !== '' && str_starts_with(request()->getRequestUri(), '/' . $appPath)) {
+                $baseUrl .= '/' . $appPath;
             }
+            \Illuminate\Support\Facades\URL::forceScheme($scheme);
+            \Illuminate\Support\Facades\URL::forceRootUrl($baseUrl);
         }
     }
 }
