@@ -405,4 +405,269 @@ class StripePaymentController extends Controller
 
         return response()->json(['received' => true]);
     }
+
+    /**
+     * Redirect customer to Stripe Checkout for Mandatory Initial Payment.
+     */
+    public function initialCheckout(Booking $booking): RedirectResponse
+    {
+        if ($booking->initial_payment_status === 'allocated' && $booking->confirmed_at) {
+            return redirect()->route('booking.success', $booking->reference);
+        }
+
+        $requiredMinor = (int) $booking->initial_payment_required_minor;
+        if ($requiredMinor <= 0) {
+            return redirect()->route('booking.confirm')
+                ->with('error', 'No initial payment is required for this booking.');
+        }
+
+        $walletService = app(\App\Services\CustomerWalletService::class);
+        $availableMinor = $booking->user_id ? (int) $walletService->getOrCreateWallet($booking->user_id)->available_minor : 0;
+        $amountMinor = max(0, $requiredMinor - min($availableMinor, $requiredMinor));
+        if ($amountMinor <= 0) {
+            return redirect()->route('booking.success', $booking->reference);
+        }
+
+        if (! $this->stripe->isConfigured()) {
+            return redirect()->route('booking.confirm')
+                ->with('error', 'Stripe is not configured. Please contact support.');
+        }
+
+        try {
+            $session = $this->stripe->createCheckoutSession(
+                $booking,
+                $amountMinor,
+                strtolower($booking->currency ?: 'gbp'),
+                route('booking.stripe.initial-success', ['booking' => $booking->id]) . '?session_id={CHECKOUT_SESSION_ID}',
+                route('booking.confirm'),
+                'init_checkout_' . $booking->id . '_' . $amountMinor
+            );
+
+            return redirect()->away($session['checkout_url']);
+        } catch (\Throwable $e) {
+            Log::error('Stripe initial payment checkout creation failed', [
+                'booking_id' => $booking->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return redirect()->route('booking.confirm')
+                ->with('error', 'Unable to start Stripe initial payment. Please try again.');
+        }
+    }
+
+    /**
+     * Verify Stripe Checkout Session and confirm booking only after verified payment.
+     */
+    public function initialSuccess(Request $request, Booking $booking): RedirectResponse
+    {
+        if ($booking->initial_payment_status === 'allocated' && $booking->confirmed_at) {
+            return redirect()->route('booking.success', $booking->reference);
+        }
+
+        $sessionId = trim((string) $request->query('session_id', ''));
+        if ($sessionId === '') {
+            return redirect()->route('booking.confirm')
+                ->with('error', 'Missing Stripe checkout session.');
+        }
+
+        try {
+            $session = $this->stripe->retrieveCheckoutSession($sessionId);
+            if (($session->payment_status ?? '') !== 'paid') {
+                return redirect()->route('booking.confirm')
+                    ->with('error', 'Initial payment has not been completed yet.');
+            }
+
+            $amountMinor = (int) ($session->amount_total ?? $booking->initial_payment_required_minor);
+            $paymentIntentId = (string) ($session->payment_intent ?? $sessionId);
+
+            $payment = BookingCustomerPayment::firstOrCreate(
+                [
+                    'booking_id' => $booking->id,
+                    'payment_method' => BookingCustomerPayment::METHOD_STRIPE,
+                    'external_reference' => $paymentIntentId,
+                ],
+                [
+                    'payment_channel' => BookingCustomerPayment::CHANNEL_GATEWAY,
+                    'is_initial_payment' => true,
+                    'amount_minor' => $amountMinor,
+                    'currency' => strtoupper($booking->currency ?: 'GBP'),
+                    'status' => BookingCustomerPayment::STATUS_CONFIRMED,
+                    'stripe_payment_intent_id' => $paymentIntentId,
+                    'idempotency_key' => 'init_pay_' . $booking->id . '_' . $paymentIntentId,
+                    'collected_at' => now(),
+                    'verified_at' => now(),
+                    'notes' => 'Verified Stripe Initial Payment',
+                ]
+            );
+
+            if ($booking->user_id) {
+                app(\App\Services\CustomerWalletService::class)->creditAndReserveForBooking(
+                    (int) $booking->user_id,
+                    $booking,
+                    $amountMinor,
+                    'stripe',
+                    $paymentIntentId,
+                    $payment->id
+                );
+            }
+
+            $booking->forceFill([
+                'booking_status' => Booking::STATUS_CONFIRMED,
+                'is_locked' => true,
+                'confirmed_at' => $booking->confirmed_at ?? now(),
+                'stripe_payment_intent_id' => $paymentIntentId,
+            ])->save();
+
+            return redirect()->route('booking.success', $booking->reference);
+        } catch (\Throwable $e) {
+            Log::error('Stripe initial payment verification failed', [
+                'booking_id' => $booking->id,
+                'session_id' => $sessionId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return redirect()->route('booking.confirm')
+                ->with('error', 'Unable to verify Stripe initial payment. Your booking has not been confirmed.');
+        }
+    }
+
+    /**
+     * AJAX: Create a Stripe PaymentIntent for inline Initial Payment on /booking/confirm.
+     */
+    public function initialIntent(Booking $booking): JsonResponse
+    {
+        if ($booking->initial_payment_status === 'allocated' && $booking->confirmed_at) {
+            return response()->json([
+                'success' => true,
+                'already_confirmed' => true,
+                'redirect' => route('booking.success', $booking->reference),
+            ]);
+        }
+
+        $requiredMinor = (int) $booking->initial_payment_required_minor;
+        if ($requiredMinor <= 0) {
+            return response()->json(['success' => false, 'message' => 'No initial payment is required.'], 422);
+        }
+
+        $walletService = app(\App\Services\CustomerWalletService::class);
+        $availableMinor = $booking->user_id ? (int) $walletService->getOrCreateWallet($booking->user_id)->available_minor : 0;
+        $amountMinor = max(0, $requiredMinor - min($availableMinor, $requiredMinor));
+        if ($amountMinor <= 0) {
+            return response()->json([
+                'success' => true,
+                'already_confirmed' => true,
+                'redirect' => route('booking.success', $booking->reference),
+            ]);
+        }
+
+        if (! $this->stripe->isConfigured()) {
+            return response()->json(['success' => false, 'message' => 'Stripe is not configured.'], 503);
+        }
+
+        try {
+            $intent = $this->stripe->createPaymentIntent(
+                $amountMinor,
+                strtolower($booking->currency ?: 'gbp'),
+                $booking,
+                'init_pi_' . $booking->id . '_' . $amountMinor
+            );
+
+            return response()->json([
+                'success' => true,
+                'client_secret' => $intent['client_secret'],
+                'payment_intent_id' => $intent['id'],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Stripe initial PaymentIntent creation failed', [
+                'booking_id' => $booking->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to initialize Stripe payment. Please try again.',
+            ], 500);
+        }
+    }
+
+    /**
+     * AJAX: Verify Stripe PaymentIntent and confirm booking.
+     */
+    public function initialConfirm(Request $request, Booking $booking): JsonResponse
+    {
+        if ($booking->initial_payment_status === 'allocated' && $booking->confirmed_at) {
+            return response()->json([
+                'success' => true,
+                'redirect' => route('booking.success', $booking->reference),
+            ]);
+        }
+
+        $paymentIntentId = trim((string) $request->input('payment_intent_id', ''));
+        if ($paymentIntentId === '') {
+            return response()->json(['success' => false, 'message' => 'Missing payment_intent_id.'], 422);
+        }
+
+        try {
+            $intent = $this->stripe->retrievePaymentIntent($paymentIntentId);
+            if (($intent->status ?? '') !== 'succeeded') {
+                return response()->json(['success' => false, 'message' => 'Payment has not succeeded yet.'], 422);
+            }
+
+            $amountMinor = (int) ($intent->amount_received ?: $intent->amount ?: $booking->initial_payment_required_minor);
+
+            $payment = BookingCustomerPayment::firstOrCreate(
+                [
+                    'booking_id' => $booking->id,
+                    'payment_method' => BookingCustomerPayment::METHOD_STRIPE,
+                    'external_reference' => $paymentIntentId,
+                ],
+                [
+                    'payment_channel' => BookingCustomerPayment::CHANNEL_GATEWAY,
+                    'is_initial_payment' => true,
+                    'amount_minor' => $amountMinor,
+                    'currency' => strtoupper($booking->currency ?: 'GBP'),
+                    'status' => BookingCustomerPayment::STATUS_CONFIRMED,
+                    'stripe_payment_intent_id' => $paymentIntentId,
+                    'idempotency_key' => 'init_pay_' . $booking->id . '_' . $paymentIntentId,
+                    'collected_at' => now(),
+                    'verified_at' => now(),
+                    'notes' => 'Verified Stripe Initial Payment (AJAX)',
+                ]
+            );
+
+            if ($booking->user_id) {
+                app(\App\Services\CustomerWalletService::class)->creditAndReserveForBooking(
+                    (int) $booking->user_id,
+                    $booking,
+                    $amountMinor,
+                    'stripe',
+                    $paymentIntentId,
+                    $payment->id
+                );
+            }
+
+            $booking->forceFill([
+                'booking_status' => Booking::STATUS_CONFIRMED,
+                'is_locked' => true,
+                'confirmed_at' => $booking->confirmed_at ?? now(),
+                'stripe_payment_intent_id' => $paymentIntentId,
+            ])->save();
+
+            return response()->json([
+                'success' => true,
+                'redirect' => route('booking.success', $booking->reference),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Stripe initial PaymentIntent verification failed', [
+                'booking_id' => $booking->id,
+                'payment_intent_id' => $paymentIntentId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to verify Stripe payment. Your booking has not been confirmed.',
+            ], 500);
+        }
+    }
 }

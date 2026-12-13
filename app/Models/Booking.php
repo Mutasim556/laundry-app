@@ -247,6 +247,12 @@ class Booking extends Model
         'discount_snapshot',
         'payment_snapshot',
         'final_amount_minor',
+        'initial_payment_required_minor',
+        'initial_payment_paid_minor',
+        'wallet_allocated_minor',
+        'initial_payment_status',
+        'initial_payment_gateway',
+        'initial_payment_paid_at',
         'actual_weight_kg',
         'item_quantities',
         'tip_amount_minor',
@@ -378,6 +384,11 @@ class Booking extends Model
     public function customerPayments(): HasMany
     {
         return $this->hasMany(BookingCustomerPayment::class)->orderByDesc('id');
+    }
+
+    public function pickupPhotos(): HasMany
+    {
+        return $this->hasMany(BookingPickupPhoto::class)->latest('id');
     }
 
     public function storeHandovers(): HasMany

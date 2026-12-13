@@ -9,7 +9,8 @@
     $contact = is_array($booking->contact_snapshot) ? $booking->contact_snapshot : [];
     $colJob = $job ?? $ctx['collection_assignment'] ?? $booking->currentCollectionAssignment;
     $colJobStatus = $colJob ? $colJob->getJobStatusDisplay() : null;
-    $isOtpVerified = $booking->collection_otp_verified_at !== null;
+    $finalizationOtpRequired = \Modules\Admin\App\Http\Controllers\BookingOtpSettingController::isOtpRequired();
+    $isOtpVerified = ! $finalizationOtpRequired || $booking->collection_otp_verified_at !== null;
     $isPaymentPaid = $paymentState['is_payment_satisfied'];
     $completedStages = $booking->getCompletedOperationalStatuses();
     $isFinalized = in_array(\App\Models\Booking::STATUS_FINALIZED, $completedStages, true);
@@ -249,7 +250,19 @@
                 </div>
                 @if($isOtpVerified)
                     <div class="alert alert-success py-2 small mb-0">
+                    @if($booking->collection_otp_verified_at)
                         <i class="mdi mdi-check-circle me-1"></i>OTP Verified at {{ $booking->collection_otp_verified_at->format('d M Y, H:i') }}.
+                    @else
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <span><i class="mdi mdi-check-circle me-1"></i>OTP Verification Disabled by Admin — Ready to Verify &amp; Finalize.</span>
+                            <form method="POST" action="{{ route('delivery-person.bookings.verify-without-otp', $booking) }}" class="m-0">
+                                @csrf
+                                <button type="submit" class="btn btn-warning btn-sm fw-bold text-dark" style="background-color:#FFC629;border-color:#FFC629;">
+                                    Finalize &amp; Verify
+                                </button>
+                            </form>
+                        </div>
+                    @endif
                     </div>
                 @else
                     @if($isTestingOtpMode)
@@ -439,6 +452,375 @@
         @php
             $canModifyBookingTags = ($hStatus !== 'accepted' && ! $isStoreReceivedDone);
         @endphp
+        @if(($booking->assignedStore ?? $booking->store) !== null && !empty($ctx['is_collection_assignee']) && $booking->booking_status !== 'cancelled')
+            <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+            <div class="dp-card p-3 p-md-4 mb-4" id="dpStoreNavCard">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="d-inline-flex align-items-center justify-content-center rounded-3" style="width:36px;height:36px;background:#EFF6FF;border:1px solid #BFDBFE;color:#1D4ED8;">
+                            <i class="mdi mdi-map-marker-radius fs-5"></i>
+                        </span>
+                        <div>
+                            <h6 class="fw-bold mb-0 text-dark">Store Location &amp; Navigation</h6>
+                            <div class="small text-muted">View directions to the Store assigned to this booking.</div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" id="dpViewRouteBtn" class="btn btn-outline-dark btn-sm fw-semibold">
+                            <i class="mdi mdi-crosshairs-gps me-1"></i> View Route
+                        </button>
+                        @php
+                            $navStore = $booking->assignedStore ?? $booking->store;
+                            $navDest = ($navStore && isset($navStore->latitude, $navStore->longitude) && is_numeric($navStore->latitude) && is_numeric($navStore->longitude))
+                                ? $navStore->latitude . ',' . $navStore->longitude
+                                : implode(', ', array_filter([$navStore->address ?? $navStore->street_address ?? null, $navStore->city ?? null, $navStore->postcode ?? null, $navStore->country ?? null]));
+                            $initialMapsUrl = $navDest !== '' ? 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode($navDest) . '&travelmode=driving' : '#';
+                        @endphp
+                        <a href="{{ $initialMapsUrl }}" id="dpStartNavBtn" target="_blank" rel="noopener" class="btn btn-warning btn-sm fw-bold text-dark {{ $navDest === '' ? 'd-none' : '' }}" style="background:#FFC629;border-color:#FFC629;">
+                            <i class="mdi mdi-navigation me-1"></i> Start Navigation
+                        </a>
+                    </div>
+                </div>
+
+                <div id="dpStoreNavInfo" class="p-3 rounded-3 bg-light border mb-3 small">
+                    <div class="text-muted">Loading assigned Store location...</div>
+                </div>
+
+                <div id="dpStoreMap" class="rounded-3 border d-none" style="height:260px;width:100%;z-index:1;"></div>
+                <div id="dpStoreNavStatus" class="small text-muted mt-2 d-none"></div>
+            </div>
+
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            <script>
+            document.addEventListener('DOMContentLoaded', async function () {
+                const locUrl = "{{ route('delivery-person.bookings.store-location', $booking) }}";
+                const infoBox = document.getElementById('dpStoreNavInfo');
+                const mapEl = document.getElementById('dpStoreMap');
+                const navBtn = document.getElementById('dpStartNavBtn');
+                const routeBtn = document.getElementById('dpViewRouteBtn');
+                const statusEl = document.getElementById('dpStoreNavStatus');
+                let storeData = null;
+                let map = null;
+
+                try {
+                    const res = await fetch(locUrl, { headers: { 'Accept': 'application/json' } });
+                    const data = await res.json();
+                    if (!data.available) {
+                        infoBox.innerHTML = `<div class="text-danger fw-semibold">${data.message || 'Store location is not available. Please contact Admin.'}</div>`;
+                        routeBtn.classList.add('d-none');
+                        return;
+                    }
+                    storeData = data;
+                    infoBox.innerHTML = `
+                        <div class="fw-bold text-dark fs-6">${data.store_name}</div>
+                        <div class="text-muted mt-1">${data.full_address}</div>
+                        ${data.phone ? `<div class="text-muted mt-1"><i class="mdi mdi-phone me-1"></i>${data.phone}</div>` : ''}
+                    `;
+                    navBtn.href = data.google_maps_url;
+                    navBtn.classList.remove('d-none');
+
+                    if (data.latitude !== null && data.longitude !== null && window.L) {
+                        mapEl.classList.remove('d-none');
+                        map = L.map('dpStoreMap').setView([data.latitude, data.longitude], 14);
+                        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                            attribution: '&copy; OpenStreetMap'
+                        }).addTo(map);
+                        L.marker([data.latitude, data.longitude]).addTo(map).bindPopup(data.store_name).openPopup();
+                    } else if (data.full_address && data.full_address !== 'Address not specified') {
+                        mapEl.classList.remove('d-none');
+                        mapEl.innerHTML = `<iframe title="Store Location Map" width="100%" height="260" style="border:0;border-radius:10px;" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${encodeURIComponent(data.full_address)}&t=&z=14&ie=UTF8&iwloc=&output=embed"></iframe>`;
+                    }
+                } catch (e) {
+                    infoBox.innerHTML = '<div class="text-danger">Unable to load Store location.</div>';
+                }
+
+                routeBtn.addEventListener('click', function () {
+                    if (!storeData) return;
+                    if (!navigator.geolocation) {
+                        statusEl.textContent = 'Geolocation is not supported by your browser. Use Start Navigation to choose a starting point in Google Maps.';
+                        statusEl.classList.remove('d-none');
+                        return;
+                    }
+                    statusEl.textContent = 'Requesting your current location...';
+                    statusEl.classList.remove('d-none');
+
+                    navigator.geolocation.getCurrentPosition(
+                        pos => {
+                            const { latitude, longitude } = pos.coords;
+                            const dest = (storeData.latitude !== null && storeData.longitude !== null)
+                                ? `${storeData.latitude},${storeData.longitude}`
+                                : storeData.full_address;
+                            navBtn.href = `https://www.google.com/maps/dir/?api=1&origin=${latitude},${longitude}&destination=${encodeURIComponent(dest)}&travelmode=driving`;
+
+                            if (map && storeData.latitude !== null && storeData.longitude !== null) {
+                                L.marker([latitude, longitude]).addTo(map).bindPopup('Your Location');
+                                const line = L.polyline([[latitude, longitude], [storeData.latitude, storeData.longitude]], { color: '#171717', weight: 4 }).addTo(map);
+                                map.fitBounds(line.getBounds(), { padding: [30, 30] });
+                            }
+                            statusEl.textContent = 'Current location applied. Click Start Navigation for turn-by-turn driving directions.';
+                        },
+                        () => {
+                            statusEl.textContent = 'Location permission denied. You can still click Start Navigation to open Google Maps.';
+                        },
+                        { enableHighAccuracy: true, timeout: 10000 }
+                    );
+                });
+            });
+            </script>
+        @endif
+
+        @php
+            $hasPickedUp = $booking->collection_picked_up_at !== null
+                || in_array((string) $booking->booking_status, [
+                    'picked_up',
+                    'delivery_man_picked_up',
+                    'store_received',
+                    'store_processing',
+                    'store_complete',
+                    'ready_for_delivery',
+                    'out_for_delivery',
+                    'completed',
+                ], true);
+        @endphp
+        @if($hasPickedUp && $booking->booking_status !== \App\Models\Booking::STATUS_CANCELLED)
+            <!-- BOOKING PICKUP PHOTOS Section -->
+            <div class="dp-card p-3 p-md-4 mb-4" id="dpPickupPhotosCard">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="d-inline-flex align-items-center justify-content-center rounded-3" style="width:36px;height:36px;background:#FFF8E5;border:1px solid #FDE68A;color:#B45309;">
+                            <i class="mdi mdi-camera fs-5"></i>
+                        </span>
+                        <div>
+                            <h6 class="fw-bold mb-0 text-dark">Booking Pickup Photos <span class="badge bg-light text-dark border ms-1" id="pickupPhotoCount">0</span></h6>
+                            <div class="small text-muted">Capture clear photos of the laundry collected from the Customer.</div>
+                        </div>
+                    </div>
+                    @if(!empty($ctx['is_collection_assignee']))
+                        <div class="d-flex flex-wrap gap-2">
+                            <label class="btn btn-warning btn-sm fw-bold text-dark mb-0" style="background:#FFC629;border-color:#FFC629;cursor:pointer;">
+                                <i class="mdi mdi-camera me-1"></i> Take Photo
+                                <input type="file" id="pickupCameraInput" accept="image/*" capture="environment" class="d-none">
+                            </label>
+                            <label class="btn btn-outline-dark btn-sm fw-semibold mb-0" style="cursor:pointer;">
+                                <i class="mdi mdi-image-multiple me-1"></i> Choose from Gallery
+                                <input type="file" id="pickupGalleryInput" accept="image/*" multiple class="d-none">
+                            </label>
+                        </div>
+                    @endif
+                </div>
+
+                {{-- Client-Side Staged Previews --}}
+                <div id="pickupStagedWrapper" class="d-none mb-3 p-3 rounded-3 bg-light border">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="small fw-bold text-dark">Ready to Upload</span>
+                        <button type="button" id="uploadPickupPhotosBtn" class="btn btn-dark btn-sm fw-semibold" style="color:#FFC629;">
+                            <span id="uploadPhotosSpinner" class="spinner-border spinner-border-sm me-1 d-none"></span>
+                            Upload Photos
+                        </button>
+                    </div>
+                    <div id="pickupStagedGrid" class="row g-2"></div>
+                </div>
+
+                <div id="pickupPhotosAlert" class="alert d-none small py-2 mb-3" role="alert"></div>
+
+                {{-- Uploaded Photos Gallery --}}
+                <div id="pickupGalleryGrid" class="row g-2">
+                    <div class="col-12 text-center text-muted small py-3">Loading pickup photos...</div>
+                </div>
+            </div>
+
+            {{-- Full-Size Photo Preview Modal --}}
+            <div class="modal fade" id="pickupPhotoPreviewModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered modal-lg">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header border-bottom-0 pb-0">
+                            <h6 class="modal-title fw-bold" id="pickupPreviewTitle">Pickup Photo</h6>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body text-center">
+                            <img id="pickupPreviewImg" src="" alt="Pickup Photo" class="img-fluid rounded-3" style="max-height:70vh;">
+                            <div id="pickupPreviewMeta" class="small text-muted mt-2"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const indexUrl = "{{ route('delivery-person.bookings.pickup-photos.index', $booking) }}";
+                const storeUrl = "{{ route('delivery-person.bookings.pickup-photos.store', $booking) }}";
+                const baseDeleteUrl = "{{ url('/delivery-person/bookings/' . $booking->id . '/pickup-photos') }}";
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+                const camInput = document.getElementById('pickupCameraInput');
+                const galInput = document.getElementById('pickupGalleryInput');
+                const stagedWrap = document.getElementById('pickupStagedWrapper');
+                const stagedGrid = document.getElementById('pickupStagedGrid');
+                const uploadBtn = document.getElementById('uploadPickupPhotosBtn');
+                const uploadSpin = document.getElementById('uploadPhotosSpinner');
+                const alertBox = document.getElementById('pickupPhotosAlert');
+                const galleryGrid = document.getElementById('pickupGalleryGrid');
+                const countBadge = document.getElementById('pickupPhotoCount');
+
+                let stagedFiles = [];
+
+                function showAlert(msg, type = 'success') {
+                    alertBox.className = `alert alert-${type} small py-2 mb-3`;
+                    alertBox.textContent = msg;
+                    alertBox.classList.remove('d-none');
+                }
+
+                function addFiles(fileList) {
+                    Array.from(fileList).forEach(file => {
+                        if (!file.type.startsWith('image/')) return;
+                        stagedFiles.push({ file, note: '' });
+                    });
+                    renderStaged();
+                }
+
+                function renderStaged() {
+                    if (!stagedFiles.length) {
+                        stagedWrap.classList.add('d-none');
+                        stagedGrid.innerHTML = '';
+                        return;
+                    }
+                    stagedWrap.classList.remove('d-none');
+                    stagedGrid.innerHTML = '';
+                    stagedFiles.forEach((item, idx) => {
+                        const col = document.createElement('div');
+                        col.className = 'col-6 col-md-4';
+                        const url = URL.createObjectURL(item.file);
+                        const kb = Math.round(item.file.size / 1024);
+                        col.innerHTML = `
+                            <div class="card border h-100">
+                                <img src="${url}" class="card-img-top" style="height:110px;object-fit:cover;" alt="Preview">
+                                <div class="card-body p-2">
+                                    <div class="small text-truncate fw-semibold">${item.file.name}</div>
+                                    <div class="text-muted" style="font-size:11px;">${kb} KB</div>
+                                    <input type="text" class="form-control form-control-sm mt-1 staged-note-input" data-idx="${idx}" value="${item.note}" placeholder="Optional note...">
+                                    <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-1 remove-staged-btn" data-idx="${idx}">Remove</button>
+                                </div>
+                            </div>
+                        `;
+                        stagedGrid.appendChild(col);
+                    });
+                }
+
+                if (camInput) camInput.addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+                if (galInput) galInput.addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+
+                document.addEventListener('input', e => {
+                    if (e.target.classList.contains('staged-note-input')) {
+                        stagedFiles[e.target.dataset.idx].note = e.target.value;
+                    }
+                });
+
+                document.addEventListener('click', e => {
+                    const rm = e.target.closest('.remove-staged-btn');
+                    if (rm) {
+                        stagedFiles.splice(Number(rm.dataset.idx), 1);
+                        renderStaged();
+                    }
+                });
+
+                if (uploadBtn) {
+                    uploadBtn.addEventListener('click', async () => {
+                        if (!stagedFiles.length) return;
+                        uploadBtn.disabled = true;
+                        uploadSpin.classList.remove('d-none');
+                        alertBox.classList.add('d-none');
+
+                        const fd = new FormData();
+                        stagedFiles.forEach((item, i) => {
+                            fd.append('photos[]', item.file);
+                            fd.append('notes[]', item.note || '');
+                        });
+
+                        try {
+                            const res = await fetch(storeUrl, {
+                                method: 'POST',
+                                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                                body: fd
+                            });
+                            const data = await res.json();
+                            if (!res.ok || !data.success) throw new Error(data.message || 'Upload failed.');
+                            stagedFiles = [];
+                            renderStaged();
+                            showAlert(data.message, 'success');
+                            loadGallery();
+                        } catch (err) {
+                            showAlert(err.message || 'Upload failed.', 'danger');
+                        } finally {
+                            uploadBtn.disabled = false;
+                            uploadSpin.classList.add('d-none');
+                        }
+                    });
+                }
+
+                async function loadGallery() {
+                    try {
+                        const res = await fetch(indexUrl, { headers: { 'Accept': 'application/json' } });
+                        const data = await res.json();
+                        if (!data.success) return;
+                        countBadge.textContent = data.count;
+                        if (!data.photos.length) {
+                            galleryGrid.innerHTML = '<div class="col-12 text-center text-muted small py-3">No pickup photos uploaded yet.</div>';
+                            return;
+                        }
+                        galleryGrid.innerHTML = data.photos.map(p => `
+                            <div class="col-6 col-md-3">
+                                <div class="card border h-100">
+                                    <img src="${p.url}" loading="lazy" class="card-img-top view-pickup-photo" data-url="${p.url}" data-title="${p.original_filename}" data-meta="Uploaded by ${p.uploaded_by} • ${p.created_at}${p.note ? ' • ' + p.note : ''}" style="height:130px;object-fit:cover;cursor:pointer;" alt="${p.original_filename}">
+                                    <div class="card-body p-2">
+                                        <div class="small text-muted" style="font-size:11px;">${p.created_at}</div>
+                                        ${p.note ? `<div class="small text-dark text-truncate">${p.note}</div>` : ''}
+                                        <div class="d-flex gap-1 mt-1">
+                                            <button type="button" class="btn btn-outline-dark btn-sm flex-grow-1 view-pickup-photo" data-url="${p.url}" data-title="${p.original_filename}" data-meta="Uploaded by ${p.uploaded_by} • ${p.created_at}${p.note ? ' • ' + p.note : ''}">Preview</button>
+                                            ${p.can_delete ? `<button type="button" class="btn btn-outline-danger btn-sm delete-pickup-photo-btn" data-id="${p.id}">Delete</button>` : ''}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        `).join('');
+                    } catch (e) {
+                        galleryGrid.innerHTML = '<div class="col-12 text-center text-danger small py-3">Unable to load pickup photos.</div>';
+                    }
+                }
+
+                document.addEventListener('click', async e => {
+                    const img = e.target.closest('.view-pickup-photo');
+                    if (img) {
+                        document.getElementById('pickupPreviewImg').src = img.dataset.url;
+                        document.getElementById('pickupPreviewTitle').textContent = img.dataset.title;
+                        document.getElementById('pickupPreviewMeta').textContent = img.dataset.meta;
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('pickupPhotoPreviewModal')).show();
+                        return;
+                    }
+
+                    const del = e.target.closest('.delete-pickup-photo-btn');
+                    if (del) {
+                        del.disabled = true;
+                        try {
+                            const res = await fetch(`${baseDeleteUrl}/${del.dataset.id}`, {
+                                method: 'DELETE',
+                                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                            });
+                            const data = await res.json();
+                            if (!res.ok || !data.success) throw new Error(data.message || 'Delete failed.');
+                            showAlert(data.message, 'success');
+                            loadGallery();
+                        } catch (err) {
+                            showAlert(err.message || 'Delete failed.', 'danger');
+                            del.disabled = false;
+                        }
+                    }
+                });
+
+                loadGallery();
+            });
+            </script>
+        @endif
+
         <!-- LAUNDRY TAGS Section (Customer-to-Store Physical Packaging Tags) -->
         <div class="col-12" id="dpLaundryTagsSection">
             <div class="dp-card p-3 p-md-4" style="border-color: #FDE68A; background-color: #FFFFFF;">

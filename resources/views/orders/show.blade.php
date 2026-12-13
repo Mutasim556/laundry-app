@@ -504,6 +504,12 @@
                                     @endif
                                 </span>
                             </div>
+                            @if(((int) ($custPaymentState['confirmed_paid_minor'] ?? 0)) === 0 && ((int) ($booking->wallet_allocated_minor ?? 0) > 0 || (int) ($booking->initial_payment_paid_minor ?? 0) > 0))
+                                <div class="d-flex justify-content-between align-items-center py-1 border-bottom border-light">
+                                    <span style="color: #64748B;">Initial Payment (Wallet)</span>
+                                    <span class="fw-semibold text-success text-nowrap">{{ $currencyService->formatMinor((int) ($booking->wallet_allocated_minor ?: $booking->initial_payment_paid_minor), $booking->currency) }}</span>
+                                </div>
+                            @endif
                             <div class="d-flex justify-content-between align-items-center py-1 border-bottom border-light">
                                 <span style="color: #64748B;">Confirmed Paid</span>
                                 <span id="custConfirmedPaid" class="fw-semibold text-success text-nowrap">{{ $currencyService->formatMinor((int) ($custPaymentState['confirmed_paid_minor'] ?? 0), $booking->currency) }}</span>
@@ -562,6 +568,63 @@
                     </div>
                 </div>
             </div>
+
+            @if($booking->pickupPhotos->isNotEmpty())
+                <div class="order-detail-card p-3 p-md-4 mt-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+                        <div>
+                            <h5 class="fw-bold mb-0" style="color: #171717;">📷 Pickup Photos <span class="badge bg-light text-dark border ms-1">{{ $booking->pickupPhotos->count() }}</span></h5>
+                            <span class="small text-muted">Photos captured by your Delivery Person at collection</span>
+                        </div>
+                        @if($booking->pickupPhotos->count() > 1)
+                            <div class="d-flex d-md-none align-items-center gap-2">
+                                <button class="btn btn-outline-dark btn-sm rounded-pill px-3" type="button" data-bs-target="#orderPickupPhotosCarousel" data-bs-slide="prev">← Prev</button>
+                                <button class="btn btn-outline-dark btn-sm rounded-pill px-3" type="button" data-bs-target="#orderPickupPhotosCarousel" data-bs-slide="next">Next →</button>
+                            </div>
+                        @endif
+                    </div>
+
+                    {{-- Desktop Grid --}}
+                    <div class="row g-2 d-none d-md-flex">
+                        @foreach($booking->pickupPhotos as $photo)
+                            <div class="col-md-3">
+                                <div class="card border h-100 rounded-3 overflow-hidden">
+                                    <a href="{{ route('orders.pickup-photos.view', [$booking->reference, $photo]) }}" target="_blank" rel="noopener">
+                                        <img src="{{ route('orders.pickup-photos.view', [$booking->reference, $photo]) }}" loading="lazy" class="w-100" style="height:130px;object-fit:cover;" alt="{{ $photo->original_filename }}">
+                                    </a>
+                                    <div class="p-2 small">
+                                        <div class="text-muted" style="font-size:11px;">{{ $photo->created_at?->format('d M Y, H:i') }}</div>
+                                        @if($photo->note)
+                                            <div class="text-dark text-truncate">{{ $photo->note }}</div>
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+
+                    {{-- Mobile Slider --}}
+                    <div id="orderPickupPhotosCarousel" class="carousel slide d-md-none" data-bs-ride="false">
+                        <div class="carousel-inner rounded-3 border bg-light">
+                            @foreach($booking->pickupPhotos as $idx => $photo)
+                                <div class="carousel-item {{ $idx === 0 ? 'active' : '' }}">
+                                    <div class="text-center p-2">
+                                        <a href="{{ route('orders.pickup-photos.view', [$booking->reference, $photo]) }}" target="_blank" rel="noopener">
+                                            <img src="{{ route('orders.pickup-photos.view', [$booking->reference, $photo]) }}" loading="lazy" class="d-block mx-auto rounded-3" style="max-height:320px;max-width:100%;object-fit:contain;" alt="{{ $photo->original_filename }}">
+                                        </a>
+                                        <div class="small text-muted mt-2">
+                                            {{ $idx + 1 }} / {{ $booking->pickupPhotos->count() }} • {{ $photo->created_at?->format('d M Y, H:i') }}
+                                            @if($photo->note)
+                                                • <span class="text-dark fw-semibold">{{ $photo->note }}</span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                </div>
+            @endif
 
             <!-- ROW 2: Collection & Delivery (50%) + Assigned Store (50%) -->
             <div class="row g-3 align-items-stretch mt-1">

@@ -27,6 +27,10 @@ use Spatie\Permission\Traits\HasRoles;
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
+    public function wallet(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(CustomerWallet::class);
+    }
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, HasRoles;
 

@@ -63,6 +63,12 @@
                                 </a>
                             </li>
                             <li>
+                                <a class="dropdown-item rounded-3 py-2 d-flex align-items-center gap-2 {{ request()->routeIs('customer.wallet*') ? 'active' : '' }}"
+                                   href="{{ route('customer.wallet') }}">
+                                    <span>💰</span><span>My Wallet</span>
+                                </a>
+                            </li>
+                            <li>
                                 <a class="dropdown-item rounded-3 py-2 d-flex align-items-center gap-2 {{ request()->routeIs('account.addresses*') ? 'active' : '' }}"
                                    href="{{ route('account.addresses') }}">
                                     <span>📍</span><span>Address Book</span>

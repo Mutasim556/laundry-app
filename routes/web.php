@@ -14,6 +14,16 @@ use Modules\Admin\Models\Item;
 use Modules\Admin\Models\ItemCategory;
 use Modules\Admin\Models\Service;
 
+// Fallback for shared hosting without SSH `php artisan storage:link`
+Route::get('/storage/{path}', function (string $path) {
+    abort_if(str_contains($path, '..'), 404);
+    $base = realpath(storage_path('app/public'));
+    $full = $base ? realpath($base . DIRECTORY_SEPARATOR . $path) : false;
+    abort_if(! $full || ! str_starts_with($full, $base . DIRECTORY_SEPARATOR) || ! is_file($full), 404);
+
+    return response()->file($full);
+})->where('path', '.*');
+
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/api/home/search', [HomeController::class, 'search'])
     ->middleware('throttle:60,1')
@@ -191,6 +201,10 @@ Route::prefix('booking')->name('booking.')->group(function () {
 });
 
 // Stripe & PayPal Webhook Endpoints (CSRF-exempt; signature verified)
+Route::get('/booking/{booking}/stripe/initial-checkout', [StripePaymentController::class, 'initialCheckout'])->name('booking.stripe.initial-checkout');
+Route::get('/booking/{booking}/stripe/initial-success', [StripePaymentController::class, 'initialSuccess'])->name('booking.stripe.initial-success');
+Route::post('/booking/{booking}/stripe/initial-intent', [StripePaymentController::class, 'initialIntent'])->name('booking.stripe.initial-intent');
+Route::post('/booking/{booking}/stripe/initial-confirm', [StripePaymentController::class, 'initialConfirm'])->name('booking.stripe.initial-confirm');
 Route::post('/stripe/webhook', [StripePaymentController::class, 'webhook'])->name('stripe.webhook');
 Route::post('/paypal/webhook', [PayPalPaymentController::class, 'webhook'])->name('paypal.webhook');
 
@@ -204,6 +218,7 @@ Route::prefix('my-orders')->name('orders.')->group(function () {
     Route::post('/{reference}/pay/stripe', [CustomerBookingController::class, 'payWithStripe'])->middleware(['auth', 'throttle:20,1'])->name('pay.stripe');
     Route::post('/{reference}/pay/paypal', [CustomerBookingController::class, 'payWithPayPal'])->middleware(['auth', 'throttle:20,1'])->name('pay.paypal');
     Route::post('/{reference}/cancel', [CustomerBookingController::class, 'cancel'])->middleware(['throttle:15,1'])->name('cancel');
+    Route::get('/{reference}/pickup-photos/{photo}/view', [CustomerBookingController::class, 'pickupPhotosView'])->name('pickup-photos.view');
     Route::post('/{reference}/claims', [\App\Http\Controllers\CustomerClaimController::class, 'store'])->middleware('throttle:15,1')->name('claims.store');
     Route::get('/claims/evidence/{evidence}', [\App\Http\Controllers\CustomerClaimController::class, 'downloadEvidence'])->name('claims.evidence');
     Route::match(['put', 'patch'], '/{reference}', [CustomerBookingController::class, 'rejectMutation'])->name('update');
@@ -225,6 +240,9 @@ Route::middleware('auth:web')->group(function () {
     Route::get('/profile', [CustomerAccountController::class, 'profile'])->name('account.profile');
     Route::post('/profile', [CustomerAccountController::class, 'updateProfile'])->name('account.profile.update');
     Route::post('/my-orders/claim', [CustomerAccountController::class, 'claimGuestOrder'])->name('orders.claim');
+    Route::get('/my-wallet', [\App\Http\Controllers\CustomerWalletController::class, 'index'])->name('customer.wallet');
+    Route::get('/my-wallet/data', [\App\Http\Controllers\CustomerWalletController::class, 'data'])->name('customer.wallet.data');
+    Route::get('/my-wallet/transactions/{transaction}', [\App\Http\Controllers\CustomerWalletController::class, 'showTransaction'])->name('customer.wallet.transaction');
 
     Route::get('/address-book', [CustomerAccountController::class, 'addresses'])->name('account.addresses');
     Route::get('/address-book/create', [CustomerAccountController::class, 'createAddress'])->name('account.addresses.create');

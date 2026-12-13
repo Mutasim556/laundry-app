@@ -40,6 +40,12 @@ Route::middleware(['auth:delivery_person', 'delivery_person.active'])->group(fun
     Route::post('bookings/{booking}/payments/paypal', [DeliveryPersonBookingController::class, 'initiatePayPal'])->name('bookings.payments.paypal');
     Route::get('bookings/{booking}/payment-status', [DeliveryPersonBookingController::class, 'paymentStatus'])->name('bookings.payment-status');
     Route::post('bookings/{booking}/finalize', [DeliveryPersonBookingController::class, 'finalize'])->name('bookings.finalize');
+    Route::post('bookings/{booking}/verify-without-otp', [DeliveryPersonBookingController::class, 'verifyWithoutOtp'])->name('bookings.verify-without-otp');
+    Route::get('bookings/{booking}/pickup-photos', [DeliveryPersonBookingController::class, 'pickupPhotosIndex'])->name('bookings.pickup-photos.index');
+    Route::post('bookings/{booking}/pickup-photos', [DeliveryPersonBookingController::class, 'pickupPhotosStore'])->name('bookings.pickup-photos.store');
+    Route::delete('bookings/{booking}/pickup-photos/{photo}', [DeliveryPersonBookingController::class, 'pickupPhotosDestroy'])->name('bookings.pickup-photos.destroy');
+    Route::get('bookings/{booking}/pickup-photos/{photo}/view', [DeliveryPersonBookingController::class, 'pickupPhotosView'])->name('bookings.pickup-photos.view');
+    Route::get('bookings/{booking}/store-location', [DeliveryPersonBookingController::class, 'storeLocation'])->name('bookings.store-location');
     Route::post('bookings/{booking}/mark-picked-up', [DeliveryPersonBookingController::class, 'markPickedUp'])->name('bookings.mark-picked-up');
     Route::post('bookings/{booking}/store-handover', [DeliveryPersonBookingController::class, 'requestStoreHandover'])->name('bookings.store-handover');
     Route::post('pickup-requests/{pickupRequest}/accept', [DeliveryPersonBookingController::class, 'acceptPickupRequest'])->name('pickup-requests.accept');

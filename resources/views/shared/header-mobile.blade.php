@@ -26,6 +26,7 @@
                 style="min-width: 220px;">
                 <li><a class="dropdown-item rounded-3 py-2" href="{{ route('account.profile') }}">👤 Profile</a></li>
                 <li><a class="dropdown-item rounded-3 py-2" href="{{ route('orders.index') }}">📦 My Orders</a></li>
+                <li><a class="dropdown-item rounded-3 py-2" href="{{ route('customer.wallet') }}">💰 My Wallet</a></li>
                 <li><a class="dropdown-item rounded-3 py-2" href="{{ route('account.addresses') }}">📍 Address Book</a></li>
                 <li><a class="dropdown-item rounded-3 py-2" href="{{ route('account.payment-methods') }}">💳 Saved Payment Methods</a></li>
                 <li><hr class="dropdown-divider my-2"></li>
