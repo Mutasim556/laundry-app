@@ -63,7 +63,31 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // System & Branding Settings
         Route::middleware('permission:manage-settings,admin')->group(function () {
+            Route::get('storage-link', function () {
+                \Illuminate\Support\Facades\Artisan::call('optimize:clear');
+                $clearOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+                \Illuminate\Support\Facades\Artisan::call('storage:link');
+                $linkOutput = trim(\Illuminate\Support\Facades\Artisan::output());
+
+                return response()->json([
+                    'success' => true,
+                    'optimize_clear' => $clearOutput,
+                    'storage_link' => $linkOutput,
+                ]);
+            })->name('storage-link');
             Route::get('settings', [\Modules\Admin\Http\Controllers\SettingController::class, 'index'])->name('settings.index');
+            Route::get('settings/customer-wallet', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'settings'])->name('settings.customer-wallet');
+            Route::post('settings/customer-wallet', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'updateSettings'])->name('settings.customer-wallet.update');
+            Route::get('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'index'])->name('settings.booking-otp');
+            Route::post('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'update'])->name('settings.booking-otp.update');
+            Route::get('customer-wallets', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'index'])->name('customer-wallets.index');
+            Route::get('customer-wallets/booking-initial-payments', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'bookingInitialPayments'])->name('customer-wallets.booking-initial-payments');
+            Route::get('customer-wallets/bookings/{booking}/release-preview', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'releasePreview'])->name('customer-wallets.release-preview');
+            Route::post('customer-wallets/bookings/{booking}/release', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'releaseToAvailable'])->name('customer-wallets.release');
+            Route::get('bookings/{booking}/pickup-photos/{photo}/view', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'pickupPhotoView'])->name('bookings.pickup-photos.view');
+            Route::get('customer-wallets/{wallet}', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'show'])->name('customer-wallets.show');
+            Route::get('customer-wallets/{wallet}/details', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'walletDetails'])->name('customer-wallets.details');
+            Route::post('customer-wallets/{wallet}/adjust', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'adjust'])->name('customer-wallets.adjust');
             Route::match(['post', 'put', 'patch'], 'settings', [\Modules\Admin\Http\Controllers\SettingController::class, 'update'])->name('settings.update');
             Route::delete('settings/{key}', [\Modules\Admin\Http\Controllers\SettingController::class, 'destroy'])->name('settings.destroy');
 

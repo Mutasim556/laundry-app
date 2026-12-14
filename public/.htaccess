@@ -4,7 +4,15 @@
     </IfModule>
 
     RewriteEngine On
-    RewriteBase /laundry-app/
+    # RewriteBase /laundry-app/
+    ErrorDocument 404 /index.php
+    ErrorDocument 403 /index.php
+
+    # Block direct HTTP access to dotfiles, backups, logs, and internal Laravel paths with 404
+    RewriteRule (^|/)\. - [R=404,L]
+    RewriteRule \.(env|sql|sql\.gz|bak|backup|old|log|ini|conf|swp|tmp)$ - [NC,R=404,L]
+    RewriteRule ^(app|bootstrap|config|database|resources|routes|tests|vendor|node_modules)(/|$) - [NC,R=404,L]
+    RewriteRule ^(composer\.json|composer\.lock|package\.json|package-lock\.json|artisan|phpunit\.xml|vite\.config\.js|webpack\.mix\.js|server\.php)$ - [NC,R=404,L]
 
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .

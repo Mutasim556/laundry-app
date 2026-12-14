@@ -48,7 +48,12 @@ class CollectionPaymentService
         }
 
         $totalConfirmedMinor = max($confirmedPaymentsMinor, $preExistingPaidMinor);
-        $outstandingMinor = max(0, $totalMinor - $totalConfirmedMinor);
+        $initialConfirmedMinor = (int) $booking->customerPayments()
+            ->where('status', BookingCustomerPayment::STATUS_CONFIRMED)
+            ->where('is_initial_payment', true)
+            ->sum('amount_minor');
+        $walletOnlyMinor = max(0, (int) ($booking->wallet_allocated_minor ?? 0) - $initialConfirmedMinor);
+        $outstandingMinor = max(0, $totalMinor - $totalConfirmedMinor - $walletOnlyMinor);
 
         $isPaymentSatisfied = ((bool) $pricing['is_pricing_complete'] && $outstandingMinor === 0)
             || in_array((string) $booking->payment_status, ['paid', 'authorized', 'authorized_for_later_charge'], true);
@@ -87,7 +92,7 @@ class CollectionPaymentService
 
             /** @var Booking $locked */
             $locked = Booking::query()->whereKey($booking->id)->lockForUpdate()->firstOrFail();
-            if ($locked->collection_otp_verified_at === null) {
+            if ($this->isFinalizationOtpRequired() && $locked->collection_otp_verified_at === null) {
                 throw new RuntimeException('Collection OTP must be verified before recording customer payment.');
             }
 
@@ -194,7 +199,7 @@ class CollectionPaymentService
 
             /** @var Booking $locked */
             $locked = Booking::query()->whereKey($booking->id)->lockForUpdate()->firstOrFail();
-            if ($locked->collection_otp_verified_at === null) {
+            if ($this->isFinalizationOtpRequired() && $locked->collection_otp_verified_at === null) {
                 throw new RuntimeException('Collection OTP must be verified before recording customer payment.');
             }
 
@@ -328,7 +333,7 @@ class CollectionPaymentService
             throw new RuntimeException('Cancelled bookings cannot be paid.');
         }
 
-        if ($booking->collection_otp_verified_at === null) {
+        if ($this->isFinalizationOtpRequired() && $booking->collection_otp_verified_at === null) {
             throw new RuntimeException('Collection OTP must be verified before initiating PayPal payment.');
         }
 
@@ -395,7 +400,7 @@ class CollectionPaymentService
             throw new RuntimeException('Cancelled bookings cannot be paid.');
         }
 
-        if ($booking->collection_otp_verified_at === null) {
+        if ($this->isFinalizationOtpRequired() && $booking->collection_otp_verified_at === null) {
             throw new RuntimeException('Collection OTP must be verified before initiating Stripe payment.');
         }
 
@@ -469,7 +474,7 @@ class CollectionPaymentService
             throw new RuntimeException('Cancelled bookings cannot be paid.');
         }
 
-        if ($booking->collection_otp_verified_at === null) {
+        if ($this->isFinalizationOtpRequired() && $booking->collection_otp_verified_at === null) {
             throw new RuntimeException('Online payment will be available after OTP verification.');
         }
 
@@ -696,7 +701,7 @@ class CollectionPaymentService
             return;
         }
 
-        if ($locked->collection_otp_verified_at === null) {
+        if ($this->isFinalizationOtpRequired() && $locked->collection_otp_verified_at === null) {
             return;
         }
 
@@ -786,6 +791,11 @@ class CollectionPaymentService
         });
     }
 
+    public function isFinalizationOtpRequired(): bool
+    {
+        return \Modules\Admin\App\Http\Controllers\BookingOtpSettingController::isOtpRequired();
+    }
+
     public function finalizeCollectionBooking(Booking $booking, DeliveryPerson $person): Booking
     {
         return DB::transaction(function () use ($booking, $person) {
@@ -796,7 +806,7 @@ class CollectionPaymentService
                 throw new RuntimeException('Cancelled bookings cannot be finalized.');
             }
 
-            if ($locked->collection_otp_verified_at === null) {
+            if ($this->isFinalizationOtpRequired() && $locked->collection_otp_verified_at === null) {
                 throw new RuntimeException('Collection OTP must be verified before finalizing this booking.');
             }
 

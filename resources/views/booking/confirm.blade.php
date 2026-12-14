@@ -399,6 +399,58 @@
                 </div>
             </section>
 
+            @if(!empty($initialPaymentEnabled) && ($initialPaymentRequiredMinor ?? 0) > 0)
+                @php
+                    $wb = $walletBreakdown ?? [
+                        'required_minor' => $initialPaymentRequiredMinor ?? 0,
+                        'available_minor' => 0,
+                        'wallet_used_minor' => 0,
+                        'additional_payment_minor' => $initialPaymentRequiredMinor ?? 0,
+                        'remaining_booking_payable_minor' => $remainingPayableMinor ?? 0,
+                    ];
+                    $curr = $pricing['currency'] ?? currencyCode();
+                @endphp
+                <section class="rc-summary-card mb-4" aria-label="Mandatory Initial Payment" style="background: #FFF8E5; border: 1px solid #FDE68A;">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h2 class="h6 fw-bold mb-0" style="color: #171717;">💳 Mandatory Initial Payment</h2>
+                        @if($wb['additional_payment_minor'] === 0)
+                            <span class="badge bg-success">Covered by Wallet</span>
+                        @else
+                            <span class="badge bg-warning text-dark">Required</span>
+                        @endif
+                    </div>
+                    <p class="small mb-3" style="color: #64748B;">
+                        Your initial payment is reserved for this booking and deducted from your final payable total.
+                    </p>
+                    <div class="d-flex justify-content-between py-1 small">
+                        <span class="text-muted">Booking Total</span>
+                        <span class="fw-semibold">{{ $curr }} {{ number_format(($wb['required_minor'] + $wb['remaining_booking_payable_minor']) / 100, 2) }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between py-1 small">
+                        <span class="text-muted">Required Initial Payment</span>
+                        <span class="fw-semibold">{{ $curr }} {{ number_format($wb['required_minor'] / 100, 2) }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between py-1 small">
+                        <span class="text-muted">Available Wallet Balance</span>
+                        <span class="fw-semibold">{{ $curr }} {{ number_format($wb['available_minor'] / 100, 2) }}</span>
+                    </div>
+                    @if($wb['wallet_used_minor'] > 0)
+                        <div class="d-flex justify-content-between py-1 small text-success">
+                            <span>Wallet Contribution</span>
+                            <span class="fw-semibold">−{{ $curr }} {{ number_format($wb['wallet_used_minor'] / 100, 2) }}</span>
+                        </div>
+                    @endif
+                    <div class="d-flex justify-content-between py-1">
+                        <span class="fw-semibold text-dark">Pay Now</span>
+                        <span class="fw-bold text-success">{{ $curr }} {{ number_format($wb['additional_payment_minor'] / 100, 2) }}</span>
+                    </div>
+                    <div class="d-flex justify-content-between py-1 small border-top mt-1 pt-2">
+                        <span class="text-muted">Remaining Booking Balance</span>
+                        <span class="fw-bold text-dark">{{ $curr }} {{ number_format($wb['remaining_booking_payable_minor'] / 100, 2) }}</span>
+                    </div>
+                </section>
+            @endif
+
             <!-- 2. Choose Payment Method -->
             <section class="rc-summary-card mb-4" aria-label="Choose Payment Method">
                 <h2 class="h6 fw-bold mb-1" style="color: #171717;">Enter payment details</h2>
@@ -455,7 +507,11 @@
                     <div id="stripeCardPanel" class="rc-payment-detail-box {{ $selectedPaymentMethod === 'stripe' ? '' : 'd-none' }}">
                         <div class="small fw-semibold mb-1" style="color: #171717;">Stripe Card Payment</div>
                         <div class="small" style="color: #64748B;">
-                            Pay securely via Stripe once your booking is confirmed and your final order amount is verified.
+                            @if(!empty($initialPaymentEnabled) && ($initialPaymentRequiredMinor ?? 0) > 0)
+                                Click <strong>Confirm Booking</strong> to open the secure Stripe payment modal and pay <strong>{{ $pricing['currency'] ?? currencyCode() }} {{ number_format(($initialPaymentRequiredMinor ?? 0) / 100, 2) }}</strong>.
+                            @else
+                                Pay securely via Stripe once your booking is confirmed and your final order amount is verified.
+                            @endif
                         </div>
                     </div>
 
@@ -463,7 +519,11 @@
                     <div id="paypalDetailsPanel" class="rc-payment-detail-box {{ $selectedPaymentMethod === 'paypal' ? '' : 'd-none' }}">
                         <div class="small fw-semibold mb-1" style="color: #171717;">PayPal Checkout</div>
                         <div class="small" style="color: #64748B;">
-                            You will be able to complete payment via PayPal after your booking is confirmed.
+                            @if(!empty($initialPaymentEnabled) && ($initialPaymentRequiredMinor ?? 0) > 0)
+                                You will complete your verified initial payment of <strong>{{ $pricing['currency'] ?? currencyCode() }} {{ number_format(($initialPaymentRequiredMinor ?? 0) / 100, 2) }}</strong> securely via PayPal to confirm your booking.
+                            @else
+                                You will be able to complete payment via PayPal after your booking is confirmed.
+                            @endif
                         </div>
                     </div>
 
@@ -505,5 +565,171 @@
         <script src="https://js.stripe.com/v3/"></script>
     @endif
     <script src="{{ asset('js/booking-confirm.js') }}?v={{ filemtime(public_path('js/booking-confirm.js')) }}"></script>
+@if(!empty($initialPaymentEnabled) && (($walletBreakdown['additional_payment_minor'] ?? $initialPaymentRequiredMinor ?? 0) > 0) && !empty($stripeConfigured) && !empty($stripePublishableKey))
+<div class="modal fade" id="stripeInitialPaymentModal" tabindex="-1" aria-labelledby="stripeInitialPaymentModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-focus="false" style="z-index: 1065;">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header border-bottom-0 pb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="d-inline-flex align-items-center justify-content-center rounded-3" style="width:38px;height:38px;background:#FFF8E5;border:1px solid #FDE68A;font-size:1.1rem;">💳</span>
+                    <div>
+                        <h5 class="modal-title fw-bold mb-0" id="stripeInitialPaymentModalLabel" style="font-size:1.05rem;">Secure Stripe Payment</h5>
+                        <div class="small text-muted">Complete your booking payment securely.</div>
+                    </div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div id="stripeModalCardElement"></div>
+                <div id="stripeModalCardErrors" class="text-danger small mt-2 d-none" role="alert"></div>
+            </div>
+            <div class="modal-footer border-top-0 pt-2 d-flex gap-2">
+                <button type="button" class="btn btn-outline-secondary rounded-3 px-4" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="stripeModalPayBtn" class="btn btn-warning flex-grow-1 rounded-3 fw-bold text-dark" style="background-color: #FFC629; border-color: #FFC629;">
+                    Pay {{ $pricing['currency'] ?? currencyCode() }} {{ number_format(($walletBreakdown['additional_payment_minor'] ?? $initialPaymentRequiredMinor ?? 0) / 100, 2) }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://js.stripe.com/v3/"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const stripe = Stripe(@json($stripePublishableKey));
+    let elements = null;
+    let paymentElement = null;
+    const cardMount = document.getElementById('stripeModalCardElement');
+    const cardErrors = document.getElementById('stripeModalCardErrors');
+    const payBtn = document.getElementById('stripeModalPayBtn');
+    const modalEl = document.getElementById('stripeInitialPaymentModal');
+    let activeBookingId = null;
+    let activeClientSecret = null;
+
+    const confirmForm = document.getElementById('confirmBookingForm') || document.querySelector('form[action*="confirm"]');
+    if (!confirmForm) return;
+
+    const mainSubmitBtn = confirmForm.querySelector('button[type="submit"]');
+    const mainSubmitOrigHtml = mainSubmitBtn ? mainSubmitBtn.innerHTML : 'Confirm Booking';
+
+    if (modalEl) {
+        modalEl.addEventListener('hidden.bs.modal', function () {
+            if (mainSubmitBtn) {
+                mainSubmitBtn.disabled = false;
+                mainSubmitBtn.innerHTML = mainSubmitOrigHtml;
+            }
+        });
+    }
+
+    confirmForm.addEventListener('submit', async function (e) {
+        const selectedPm = document.querySelector('input[name="payment_method_choice"]:checked')?.value
+            || document.querySelector('input[name="payment_method"]')?.value;
+        if (selectedPm !== 'stripe') return;
+
+        e.preventDefault();
+        const submitBtn = confirmForm.querySelector('button[type="submit"]');
+        const origText = submitBtn ? submitBtn.innerHTML : '';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Preparing Payment...';
+        }
+        cardErrors.classList.add('d-none');
+
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+        try {
+            const formData = new FormData(confirmForm);
+            const orderRes = await fetch(confirmForm.action, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: formData
+            });
+            const orderData = await orderRes.json();
+            if (!orderRes.ok || !orderData.success) {
+                throw new Error(orderData.message || 'Unable to create booking.');
+            }
+            if (!orderData.requires_initial_payment || !orderData.booking_id) {
+                window.location.href = orderData.redirect;
+                return;
+            }
+
+            const intentRes = await fetch(`/booking/${orderData.booking_id}/stripe/initial-intent`, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({})
+            });
+            const intentData = await intentRes.json();
+            if (!intentRes.ok || !intentData.success) {
+                throw new Error(intentData.message || 'Unable to initialize Stripe payment.');
+            }
+            if (intentData.already_confirmed) {
+                window.location.href = intentData.redirect;
+                return;
+            }
+
+            activeBookingId = orderData.booking_id;
+            activeClientSecret = intentData.client_secret;
+
+            if (paymentElement) {
+                paymentElement.unmount();
+            }
+            elements = stripe.elements({ clientSecret: activeClientSecret });
+            paymentElement = elements.create('payment', { wallets: { link: 'never' } });
+            paymentElement.mount('#stripeModalCardElement');
+
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        } catch (err) {
+            alert(err.message || 'Unable to start Stripe payment.');
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = origText;
+            }
+        }
+    });
+
+    if (payBtn) {
+        payBtn.addEventListener('click', async function () {
+            if (!activeBookingId || !activeClientSecret) return;
+            const origPayText = payBtn.innerHTML;
+            payBtn.disabled = true;
+            payBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Processing...';
+            cardErrors.classList.add('d-none');
+
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            try {
+                const result = await stripe.confirmPayment({
+                    elements,
+                    confirmParams: {
+                        return_url: window.location.href,
+                    },
+                    redirect: 'if_required',
+                });
+                if (result.error) {
+                    throw new Error(result.error.message);
+                }
+
+                const confirmRes = await fetch(`/booking/${activeBookingId}/stripe/initial-confirm`, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({ payment_intent_id: result.paymentIntent.id })
+                });
+                const confirmData = await confirmRes.json();
+                if (!confirmRes.ok || !confirmData.success) {
+                    throw new Error(confirmData.message || 'Payment verification failed.');
+                }
+
+                window.location.href = confirmData.redirect;
+            } catch (err) {
+                cardErrors.textContent = err.message || 'Payment failed. Please try again.';
+                cardErrors.classList.remove('d-none');
+                payBtn.disabled = false;
+                payBtn.innerHTML = origPayText;
+            }
+        });
+    }
+});
+</script>
+@endif
 </body>
 </html>

@@ -679,6 +679,63 @@
     $srService = app(\App\Services\BookingStageResetService::class);
     $onlinePaymentLocked = $srService->hasVerifiedOnlinePayment($booking);
 @endphp
+@php
+    $adminStageProgress = $stageProgress ?? $booking->getCustomerStageProgress();
+@endphp
+<div class="bk-card p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h6 class="fw-bold mb-0 d-flex align-items-center gap-2" style="color: #171717;">
+            <span class="d-inline-flex align-items-center justify-content-center rounded-3" style="width:28px;height:28px;background:#FFF8E5;color:#B45309;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            </span>
+            Order Progress
+        </h6>
+        @if($adminStageProgress['is_cancelled'])
+            <span class="badge rounded-pill px-2 py-1 fw-semibold" style="background-color: #FEE2E2; color: #B91C1C; font-size: 0.72rem;">Cancelled</span>
+        @elseif($adminStageProgress['is_finished'])
+            <span class="badge rounded-pill px-2 py-1 fw-semibold" style="background-color: #DCFCE7; color: #16A34A; font-size: 0.72rem;">11/11 Completed</span>
+        @elseif($adminStageProgress['current_step_number'] > 0)
+            <span class="badge rounded-pill px-2 py-1 fw-semibold" style="background-color: #FFF8E5; color: #92400E; border: 1px solid #FFC629; font-size: 0.72rem;">
+                Step {{ $adminStageProgress['current_step_number'] }} of {{ $adminStageProgress['total_steps'] }}
+            </span>
+        @endif
+    </div>
+    @if($adminStageProgress['is_cancelled'])
+        <div class="small text-danger fw-semibold">
+            This order was cancelled{{ $booking->cancellation_reason ? ': ' . $booking->cancellation_reason : '.' }}
+        </div>
+    @else
+        <div class="row g-2">
+            @foreach($adminStageProgress['stages'] as $st)
+                @php
+                    $boxStyle = match($st['state']) {
+                        'completed' => 'background-color: #DCFCE7; border: 1px solid #86EFAC; color: #166534;',
+                        'current' => 'background-color: #FFF8E5; border: 1px solid #FFC629; color: #171717; font-weight: 700;',
+                        default => 'background-color: #F8FAFC; border: 1px solid #E2E8F0; color: #64748B;',
+                    };
+                @endphp
+                <div class="col-6 col-md-3">
+                    <div class="px-2 py-1 rounded-3 small d-flex align-items-center justify-content-between gap-2 min-w-0" style="{{ $boxStyle }}">
+                        <span class="text-truncate">
+                            @if($st['is_completed'])
+                                <span style="color: #16A34A; font-weight: 700;">&#10003;</span>
+                            @else
+                                <span class="me-1">{{ $st['step'] }}.</span>
+                            @endif
+                            {{ $st['label'] }}
+                        </span>
+                        @if($st['is_current'])
+                            <span class="badge rounded-pill flex-shrink-0" style="background-color: #FFC629; color: #171717; font-size: 0.65rem;">Current</span>
+                        @elseif($st['is_completed'])
+                            <span class="flex-shrink-0" style="color: #16A34A; font-size: 0.68rem; font-weight: 600;">Done</span>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @endif
+</div>
+
 <div class="card border-0 shadow-sm rounded-4 mb-3" style="border: 1px solid #FDE68A !important; background: linear-gradient(135deg, #FFFFFF 0%, #FFFDF7 100%);">
     <div class="card-body p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
@@ -1260,6 +1317,13 @@
                         <div class="small text-end mt-1" style="color: #B45309;">{{ $pricingSummary['pending_reasons'][0] }}</div>
                     @endif
                 </div>
+
+                @if((int) ($booking->wallet_allocated_minor ?? 0) > 0 || (int) ($booking->initial_payment_paid_minor ?? 0) > 0)
+                    <div class="d-flex justify-content-between align-items-center p-2 px-3 mt-2 rounded-3" style="background-color: #ECFDF5; border: 1px solid #A7F3D0;">
+                        <span class="small fw-semibold text-success">Initial Payment (Wallet)</span>
+                        <span class="fw-bold text-success">{{ $currencyService->formatMinor((int) ($booking->wallet_allocated_minor ?: $booking->initial_payment_paid_minor), $booking->currency) }}</span>
+                    </div>
+                @endif
 
                 @if(isset($financialAllocation))
                     @php
@@ -1903,6 +1967,34 @@
         </div>
     </div>
 
+    @if($booking->pickupPhotos->isNotEmpty())
+        <div class="bk-card p-3 p-md-4 mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0" style="color: #171717;">Pickup Photos <span class="badge bg-light text-dark border ms-1">{{ $booking->pickupPhotos->count() }}</span></h6>
+                <span class="small text-muted">Captured by Delivery Person at collection</span>
+            </div>
+            <div class="row g-2">
+                @foreach($booking->pickupPhotos as $photo)
+                    <div class="col-6 col-md-3">
+                        <div class="card border h-100 rounded-3 overflow-hidden">
+                            <a href="{{ route('admin.bookings.pickup-photos.view', [$booking->id, $photo->id]) }}" target="_blank" rel="noopener">
+                                <img src="{{ route('admin.bookings.pickup-photos.view', [$booking->id, $photo->id]) }}" loading="lazy" class="w-100" style="height:130px;object-fit:cover;" alt="{{ $photo->original_filename }}">
+                            </a>
+                            <div class="p-2 small">
+                                <div class="fw-semibold text-truncate">{{ $photo->deliveryPerson?->full_name ?? $photo->deliveryPerson?->first_name ?? 'Delivery Person' }}</div>
+                                <div class="text-muted" style="font-size:11px;">{{ $photo->created_at?->format('d M Y, H:i') }}</div>
+                                @if($photo->note)
+                                    <div class="text-dark text-truncate">{{ $photo->note }}</div>
+                                @endif
+                                <a href="{{ route('admin.bookings.pickup-photos.view', [$booking->id, $photo->id]) }}" target="_blank" rel="noopener" class="btn btn-outline-dark btn-sm w-100 mt-1">Preview</a>
+                            </div>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
     <!-- Read-Only Audit History -->
     <div class="bk-card p-3 p-md-4">
         <h6 class="fw-bold mb-3" style="color: #171717;">Read-Only Audit History</h6>
@@ -2274,7 +2366,7 @@
 <!-- Single-Modal Booking Stage Control -->
 <div class="modal fade" id="abStageResetModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-        <div class="modal-content border-0 shadow rounded-4">
+        <div class="modal-content border-0 shadow rounded-4" style="max-height: 90vh;">
             <div class="modal-header border-bottom" style="background: #FFF8E5;">
                 <div>
                     <h6 class="modal-title fw-bold mb-0">Booking Stage Control</h6>
@@ -2288,7 +2380,7 @@
             <form id="abStageResetForm">
                 @csrf
                 <input type="hidden" id="abResetTargetStage" name="target_stage" value="">
-                <div class="modal-body p-3 p-md-4 small">
+                <div class="modal-body p-3 p-md-4 small" style="max-height: calc(90vh - 150px); overflow-y: auto;">
                     <div id="abStageResetStepForm">
                         <div class="mb-3">
                             <div class="text-muted" style="font-size: 0.75rem;">Current booking stage ({{ $booking->reference }})</div>

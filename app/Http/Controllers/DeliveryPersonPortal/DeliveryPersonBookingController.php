@@ -503,6 +503,28 @@ class DeliveryPersonBookingController extends Controller
             ->with('success', 'Booking finalized successfully.');
     }
 
+    public function verifyWithoutOtp(Booking $booking): RedirectResponse
+    {
+        $ctx = $this->authorizeBookingContext($booking);
+        if (! $ctx['is_collection_assignee']) {
+            abort(403, 'Only the assigned Collection Delivery Person can verify this booking.');
+        }
+
+        if (\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::isOtpRequired()) {
+            return back()->withErrors(['otp' => 'OTP verification is currently enabled by Admin.']);
+        }
+
+        if ($booking->collection_otp_verified_at === null) {
+            $booking->forceFill([
+                'collection_otp_verified_at' => now(),
+            ])->save();
+        }
+
+        return redirect()
+            ->route('delivery-person.bookings.show', $booking)
+            ->with('success', 'Booking verified without OTP. Customer can now complete payment.');
+    }
+
     public function markPickedUp(Booking $booking): RedirectResponse
     {
         $ctx = $this->authorizeBookingContext($booking);
@@ -713,5 +735,217 @@ class DeliveryPersonBookingController extends Controller
                 'booking_status_label' => $completed->getStatusLabel(),
             ])
             : back()->with('success', $msg);
+    }
+
+    public function pickupPhotosIndex(Booking $booking): JsonResponse
+    {
+        $this->authorizeBookingContext($booking);
+        $person = $this->person();
+        $canDeleteBeforeHandover = $booking->store_received_at === null
+            && ! $booking->storeHandovers()->exists()
+            && $booking->booking_status !== Booking::STATUS_CANCELLED;
+
+        $photos = $booking->pickupPhotos()->with('deliveryPerson')->get()->map(function (\App\Models\BookingPickupPhoto $p) use ($booking, $person, $canDeleteBeforeHandover) {
+            return [
+                'id' => $p->id,
+                'url' => route('delivery-person.bookings.pickup-photos.view', [$booking, $p]),
+                'original_filename' => $p->original_filename,
+                'file_size' => $p->file_size,
+                'note' => $p->note,
+                'uploaded_by' => $p->deliveryPerson?->full_name ?? $p->deliveryPerson?->first_name ?? 'Delivery Person',
+                'created_at' => $p->created_at?->format('d M Y, H:i'),
+                'can_delete' => $canDeleteBeforeHandover && (int) $p->delivery_person_id === (int) $person->id,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'count' => $photos->count(),
+            'photos' => $photos,
+        ]);
+    }
+
+    public function pickupPhotosStore(Request $request, Booking $booking): JsonResponse
+    {
+        $ctx = $this->authorizeBookingContext($booking);
+        if (! $ctx['is_collection_assignee']) {
+            abort(403, 'Only the assigned Collection Delivery Person can upload pickup photos.');
+        }
+
+        if ($booking->booking_status === Booking::STATUS_CANCELLED) {
+            return response()->json(['success' => false, 'message' => 'Cannot upload photos for a cancelled booking.'], 422);
+        }
+
+        $hasPickedUp = $booking->collection_picked_up_at !== null
+            || in_array((string) $booking->booking_status, [
+                'picked_up',
+                'delivery_man_picked_up',
+                'store_received',
+                'store_processing',
+                'store_complete',
+                'ready_for_delivery',
+                'out_for_delivery',
+                'completed',
+            ], true);
+
+        if (! $hasPickedUp) {
+            return response()->json(['success' => false, 'message' => 'Pickup Done must be marked before uploading pickup photos.'], 422);
+        }
+
+        $existingCount = $booking->pickupPhotos()->count();
+        if ($existingCount >= 10) {
+            return response()->json(['success' => false, 'message' => 'Maximum 10 pickup photos allowed per booking.'], 422);
+        }
+
+        $validated = $request->validate([
+            'photos' => ['required', 'array', 'min:1', 'max:' . max(1, 10 - $existingCount)],
+            'photos.*' => ['required', 'file', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'notes' => ['nullable', 'array'],
+            'notes.*' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $person = $this->person();
+        $created = [];
+
+        foreach ($validated['photos'] as $idx => $file) {
+            $ext = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension() ?: 'jpg');
+            $filename = \Illuminate\Support\Str::uuid()->toString() . '.' . $ext;
+            $path = "pickup-photos/{$booking->id}/{$filename}";
+            \Illuminate\Support\Facades\Storage::disk('local')->put($path, $file->get());
+
+            $photo = \App\Models\BookingPickupPhoto::create([
+                'booking_id' => $booking->id,
+                'delivery_person_id' => $person->id,
+                'disk' => 'local',
+                'path' => $path,
+                'original_filename' => $file->getClientOriginalName(),
+                'mime_type' => $file->getMimeType() ?: 'image/jpeg',
+                'file_size' => (int) $file->getSize(),
+                'note' => isset($validated['notes'][$idx]) ? trim((string) $validated['notes'][$idx]) : null,
+            ]);
+
+            \App\Models\BookingAuditLog::create([
+                'booking_id' => $booking->id,
+                'actor_type' => 'delivery_person',
+                'actor_id' => $person->id,
+                'actor_name' => $person->name,
+                'action' => 'pickup_photo_uploaded',
+                'summary' => "Pickup photo uploaded ({$photo->original_filename}).",
+                'ip_address' => $request->ip(),
+            ]);
+
+            $created[] = $photo->id;
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => count($created) . ' photo(s) uploaded successfully.',
+        ]);
+    }
+
+    public function pickupPhotosDestroy(Request $request, Booking $booking, \App\Models\BookingPickupPhoto $photo): JsonResponse
+    {
+        if ((int) $photo->booking_id !== (int) $booking->id) {
+            abort(404);
+        }
+
+        $this->authorizeBookingContext($booking);
+        $person = $this->person();
+
+        if ((int) $photo->delivery_person_id !== (int) $person->id) {
+            abort(403, 'You can only remove your own uploaded photos.');
+        }
+
+        if ($booking->store_received_at !== null || $booking->storeHandovers()->exists() || $booking->booking_status === Booking::STATUS_CANCELLED) {
+            return response()->json(['success' => false, 'message' => 'Pickup photos are read-only after Store acceptance request or handover.'], 422);
+        }
+
+        \Illuminate\Support\Facades\Storage::disk($photo->disk ?: 'local')->delete($photo->path);
+        $origName = $photo->original_filename;
+        $photo->delete();
+
+        \App\Models\BookingAuditLog::create([
+            'booking_id' => $booking->id,
+            'actor_type' => 'delivery_person',
+            'actor_id' => $person->id,
+            'actor_name' => $person->name,
+            'action' => 'pickup_photo_removed',
+            'summary' => "Pickup photo removed ({$origName}).",
+            'ip_address' => $request->ip(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Photo removed.',
+        ]);
+    }
+
+    public function pickupPhotosView(Booking $booking, \App\Models\BookingPickupPhoto $photo)
+    {
+        if ((int) $photo->booking_id !== (int) $booking->id) {
+            abort(404);
+        }
+
+        $this->authorizeBookingContext($booking);
+
+        $disk = \Illuminate\Support\Facades\Storage::disk($photo->disk ?: 'local');
+        if (! $disk->exists($photo->path)) {
+            abort(404);
+        }
+
+        return response()->file($disk->path($photo->path), [
+            'Content-Type' => $photo->mime_type ?: 'image/jpeg',
+            'Cache-Control' => 'private, max-age=3600',
+        ]);
+    }
+
+    public function storeLocation(Booking $booking): JsonResponse
+    {
+        $ctx = $this->authorizeBookingContext($booking);
+        if (! $ctx['is_collection_assignee']) {
+            abort(403, 'Only the assigned Collection Delivery Person can view Store navigation.');
+        }
+
+        $store = $booking->assignedStore ?? $booking->store;
+        if (! $store) {
+            return response()->json([
+                'success' => false,
+                'available' => false,
+                'message' => 'Store location is not available. Please contact Admin.',
+            ], 404);
+        }
+
+        $parts = array_filter([
+            $store->address ?? $store->street_address ?? null,
+            $store->city ?? null,
+            $store->postcode ?? null,
+            $store->country ?? null,
+        ]);
+        $fullAddress = implode(', ', $parts);
+        $lat = isset($store->latitude) && is_numeric($store->latitude) ? (float) $store->latitude : null;
+        $lng = isset($store->longitude) && is_numeric($store->longitude) ? (float) $store->longitude : null;
+
+        if ($fullAddress === '' && ($lat === null || $lng === null)) {
+            return response()->json([
+                'success' => false,
+                'available' => false,
+                'message' => 'Store location is not available. Please contact Admin.',
+            ]);
+        }
+
+        $dest = ($lat !== null && $lng !== null) ? "{$lat},{$lng}" : $fullAddress;
+        $googleMapsUrl = 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode($dest) . '&travelmode=driving';
+
+        return response()->json([
+            'success' => true,
+            'available' => true,
+            'store_name' => $store->name ?? 'Assigned Store',
+            'full_address' => $fullAddress ?: 'Address not specified',
+            'postcode' => $store->postcode ?? '',
+            'phone' => $store->phone ?? null,
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'google_maps_url' => $googleMapsUrl,
+        ]);
     }
 }

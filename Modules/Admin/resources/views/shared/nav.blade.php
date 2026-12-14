@@ -733,12 +733,14 @@
             $rolesActive = request()->routeIs('admin.roles.*') || request()->routeIs('admin.admins.*') || request()->routeIs('admin.users.*');
 
             $showBranding = auth('admin')->user()->can('manage-settings', 'admin') && $adminMenuVisible('Branding & Logo');
+            $showUkAddresses = auth('admin')->user()->can('view-uk-addresses', 'admin') && $adminMenuVisible('UK Address Management');
             $showDbBackup = auth('admin')->user()->can('view-database-backups', 'admin') && $adminMenuVisible('Database Backup & Restore');
             $showDbCleanup = auth('admin')->user()->can('manage-database-cleanup', 'admin') && $adminMenuVisible('Database Cleanup');
 
-            $showSettings = $showRolesParent || $showBranding || $showDbBackup || $showDbCleanup;
+            $showSettings = $showRolesParent || $showBranding || $showUkAddresses || $showDbBackup || $showDbCleanup;
             $settingsActive = $rolesActive
                 || request()->routeIs('admin.settings.*')
+                || request()->routeIs('admin.uk-addresses.*')
                 || request()->routeIs('admin.database-backups.*')
                 || request()->routeIs('admin.database-cleanup.*');
         @endphp
@@ -779,9 +781,9 @@
                         </li>
                     @endif
                     @if ($showBranding)
-                        <li class="sidebar-item {{ request()->routeIs('admin.settings.*') ? 'active' : '' }}">
+                        <li class="sidebar-item {{ request()->routeIs('admin.settings.index') ? 'active' : '' }}">
                             <a href="{{ route('admin.settings.index') }}"
-                                class="sidebar-link {{ request()->routeIs('admin.settings.*') ? 'active' : '' }}">
+                                class="sidebar-link {{ request()->routeIs('admin.settings.index') ? 'active' : '' }}">
                                 <i data-feather="droplet" class="sidebar-icon" aria-hidden="true"></i>
                                 <span class="hide-menu">Branding &amp; Logo</span>
                             </a>
@@ -796,6 +798,43 @@
                             </a>
                         </li>
                     @endif
+                    @if ($showUkAddresses)
+                        <li class="sidebar-item {{ request()->routeIs('admin.uk-addresses.*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.uk-addresses.index') }}"
+                                class="sidebar-link {{ request()->routeIs('admin.uk-addresses.*') ? 'active' : '' }}">
+                                <i data-feather="map-pin" class="sidebar-icon" aria-hidden="true"></i>
+                                <span class="hide-menu">UK Addresses</span>
+                            </a>
+                        </li>
+                    @endif
+                    <li class="sidebar-item {{ request()->routeIs('admin.customer-wallets.*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.customer-wallets.index') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.customer-wallets.*') ? 'active' : '' }}">
+                            <i data-feather="credit-card" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Customer Wallets</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.settings.customer-wallet*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.settings.customer-wallet') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.settings.customer-wallet*') ? 'active' : '' }}">
+                            <i data-feather="sliders" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Initial Payment Settings</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.settings.booking-otp*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.settings.booking-otp') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.settings.booking-otp*') ? 'active' : '' }}">
+                            <i data-feather="key" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Booking OTP Settings</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.payment-gateways.*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.payment-gateways.index') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.payment-gateways.*') ? 'active' : '' }}">
+                            <i data-feather="credit-card" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Payment Gateways</span>
+                        </a>
+                    </li>
                     @if ($showDbCleanup)
                         <li class="sidebar-item {{ request()->routeIs('admin.database-cleanup.*') ? 'active' : '' }}">
                             <a href="{{ route('admin.database-cleanup.index') }}"

@@ -118,6 +118,13 @@ class BookingCancellationService
             $locked->version = ((int) $locked->version) + 1;
             $locked->save();
 
+            if ((int) $locked->wallet_allocated_minor > 0 && empty($locked->store_id)) {
+                app(CustomerWalletService::class)->releaseBookingReservation(
+                    $locked,
+                    'Booking cancelled by customer before store assignment'
+                );
+            }
+
             BookingAuditLog::create([
                 'booking_id' => $locked->id,
                 'actor_type' => 'customer',

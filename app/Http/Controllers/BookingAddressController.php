@@ -2216,9 +2216,20 @@ class BookingAddressController extends Controller
             ? CustomerPaymentMethod::where('user_id', $request->user()->id)->orderByDesc('is_default')->orderByDesc('id')->get()
             : collect();
 
+        $walletService = app(\App\Services\CustomerWalletService::class);
+        $estimatedTotalMinor = (int) ($pricing['estimated_total_minor'] ?? round(((float) ($pricing['estimated_total'] ?? 0)) * 100));
+        $walletBreakdown = $walletService->calculateCheckoutBreakdown($estimatedTotalMinor, $request->user()?->id);
+        $initialPaymentEnabled = $walletService->isInitialPaymentEnabled();
+        $initialPaymentRequiredMinor = $walletBreakdown['required_minor'];
+        $remainingPayableMinor = $walletBreakdown['remaining_booking_payable_minor'];
+
         return view('booking.confirm', [
             'booking' => $booking,
             'pricing' => $pricing,
+            'initialPaymentEnabled' => $initialPaymentEnabled,
+            'initialPaymentRequiredMinor' => $initialPaymentRequiredMinor,
+            'remainingPayableMinor' => $remainingPayableMinor,
+            'walletBreakdown' => $walletBreakdown,
             'tipOptions' => self::getDriverTipOptions(),
             'paymentMethods' => $paymentMethods,
             'stripeConfigured' => $stripeService->isActive(),
@@ -2518,6 +2529,21 @@ class BookingAddressController extends Controller
         $booking['services'] = $pricing['verified_services'];
         $booking['pricing'] = $pricing;
 
+        $walletService = app(\App\Services\CustomerWalletService::class);
+        $estimatedTotalMinorForGate = (int) ($pricing['estimated_total_minor'] ?? round(((float) ($pricing['estimated_total'] ?? 0)) * 100));
+        $walletBreakdownForGate = $walletService->calculateCheckoutBreakdown($estimatedTotalMinorForGate, $request->user()?->id);
+        $initialRequiredForGate = $walletBreakdownForGate['required_minor'];
+        $additionalRequiredForGate = $walletBreakdownForGate['additional_payment_minor'];
+
+        if ($additionalRequiredForGate > 0 && ! in_array($methodKey, ['stripe', 'paypal'], true)) {
+            $msg = 'Mandatory initial payment of ' . ($pricing['currency'] ?? currencyCode()) . ' ' . number_format($additionalRequiredForGate / 100, 2) . ' must be paid online via Stripe or PayPal before confirming your booking.';
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+
+            return back()->withErrors(['payment_method' => $msg]);
+        }
+
         // Idempotent booking fingerprint & key to prevent duplicate booking creation on repeated clicks/retries
         $fingerprintPayload = json_encode([
             'services' => collect($booking['services'])->pluck('service_id')->all(),
@@ -2551,7 +2577,12 @@ class BookingAddressController extends Controller
             $consentText
         ) {
             // Return existing confirmed booking if already created for this idempotency key or locked reference
-            $existing = Booking::where('idempotency_key', $idempotencyKey)->first();
+            while (Booking::where('idempotency_key', $idempotencyKey)->where('booking_status', Booking::STATUS_CANCELLED)->exists()) {
+                $idempotencyKey = sha1($idempotencyKey . '|retry');
+            }
+            $existing = Booking::where('idempotency_key', $idempotencyKey)
+                ->where('booking_status', '!=', Booking::STATUS_CANCELLED)
+                ->first();
             if (! $existing && ! empty($booking['reference'])) {
                 $existing = Booking::where('reference', $booking['reference'])
                     ->whereNotNull('confirmed_at')
@@ -2564,6 +2595,12 @@ class BookingAddressController extends Controller
 
             $reference = Booking::generateUniqueReference();
             $currency = strtoupper((string) ($pricing['currency'] ?? currencyCode()));
+
+            $walletService = app(\App\Services\CustomerWalletService::class);
+            $estimatedTotalMinor = (int) ($pricing['estimated_total_minor'] ?? round(((float) ($pricing['estimated_total'] ?? 0)) * 100));
+            $walletBreakdown = $walletService->calculateCheckoutBreakdown($estimatedTotalMinor, $request->user()?->id);
+            $initialRequiredMinor = $walletBreakdown['required_minor'];
+            $needsOnlineInitial = $walletBreakdown['additional_payment_minor'] > 0;
 
             $created = Booking::create([
                 'reference' => $reference,
@@ -2579,10 +2616,14 @@ class BookingAddressController extends Controller
                 'contact_snapshot' => $details,
                 'payment_gateway' => $methodKey,
                 'payment_status' => $paymentStatus,
-                'booking_status' => Booking::STATUS_CONFIRMED,
-                'is_locked' => true,
+                'booking_status' => $needsOnlineInitial ? 'pending_initial_payment' : Booking::STATUS_CONFIRMED,
+                'is_locked' => $needsOnlineInitial ? false : true,
                 'currency' => $currency,
-                'estimated_amount_minor' => (int) ($pricing['estimated_total_minor'] ?? round(((float) ($pricing['estimated_total'] ?? 0)) * 100)),
+                'estimated_amount_minor' => $estimatedTotalMinor,
+                'initial_payment_required_minor' => $initialRequiredMinor,
+                'initial_payment_paid_minor' => 0,
+                'wallet_allocated_minor' => 0,
+                'initial_payment_status' => $initialRequiredMinor > 0 ? 'pending' : 'not_required',
                 'service_fee_minor' => (int) ($pricing['service_fee_minor'] ?? 0),
                 'collection_delivery_fee_minor' => (int) ($pricing['collection_delivery_fee_minor'] ?? 0),
                 'fee_snapshot' => $pricing['fee_snapshot'] ?? null,
@@ -2602,8 +2643,16 @@ class BookingAddressController extends Controller
                 'consent_accepted' => $consentAccepted,
                 'consent_timestamp' => $consentTimestamp,
                 'consent_text' => $consentText,
-                'confirmed_at' => now(),
+                'confirmed_at' => $needsOnlineInitial ? null : now(),
             ]);
+
+            if (! $needsOnlineInitial && $initialRequiredMinor > 0 && $request->user()) {
+                $walletService->reserveFromAvailableForBooking(
+                    $request->user()->id,
+                    $created,
+                    $initialRequiredMinor
+                );
+            }
 
             \App\Models\BookingAuditLog::create([
                 'booking_id' => $created->id,
@@ -2622,6 +2671,23 @@ class BookingAddressController extends Controller
 
             return $created;
         });
+
+        if ($bookingModel->initial_payment_required_minor > 0 && $bookingModel->initial_payment_status !== 'allocated') {
+            $redirectUrl = $methodKey === 'paypal'
+                ? route('booking.paypal.create', ['booking' => $bookingModel->id])
+                : route('booking.stripe.initial-checkout', ['booking' => $bookingModel->id]);
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'requires_initial_payment' => true,
+                    'booking_id' => $bookingModel->id,
+                    'redirect' => $redirectUrl,
+                ]);
+            }
+
+            return redirect()->away($redirectUrl);
+        }
 
         $booking['reference'] = $bookingModel->reference;
         $booking['booking_fingerprint'] = $currentFingerprint;

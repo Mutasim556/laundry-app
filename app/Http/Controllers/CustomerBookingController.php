@@ -245,6 +245,25 @@ class CustomerBookingController extends Controller
         ]);
     }
 
+    public function pickupPhotosView(Request $request, string $reference, \App\Models\BookingPickupPhoto $photo)
+    {
+        $booking = Booking::where('reference', $reference)->firstOrFail();
+        abort_unless($this->canAccessBooking($request, $booking), 403, 'You are not authorized to view this photo.');
+        if ((int) $photo->booking_id !== (int) $booking->id) {
+            abort(404);
+        }
+
+        $disk = \Illuminate\Support\Facades\Storage::disk($photo->disk ?: 'local');
+        if (! $disk->exists($photo->path)) {
+            abort(404);
+        }
+
+        return response()->file($disk->path($photo->path), [
+            'Content-Type' => $photo->mime_type ?: 'image/jpeg',
+            'Cache-Control' => 'private, max-age=3600',
+        ]);
+    }
+
     public function cancel(Request $request, string $reference, \App\Services\BookingCancellationService $cancellationService): JsonResponse
     {
         $booking = Booking::where('reference', $reference)->firstOrFail();
