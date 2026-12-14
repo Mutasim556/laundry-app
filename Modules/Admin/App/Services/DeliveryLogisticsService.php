@@ -247,6 +247,29 @@ class DeliveryLogisticsService
             ]);
         }
 
+        if ($type === DeliveryAssignment::TYPE_FINAL_DELIVERY && $booking->isStoreFinalizationWorkflow()) {
+            if (! $booking->isStoreFinalized()) {
+                throw ValidationException::withMessages([
+                    'booking' => ['Cannot assign Final Delivery Person before the Store financially finalizes the booking.'],
+                ]);
+            }
+
+            if (! in_array(Booking::STATUS_STORE_COMPLETE, $booking->getCompletedOperationalStatuses(), true)) {
+                throw ValidationException::withMessages([
+                    'booking' => ['Cannot assign Final Delivery Person before Store Complete and QR Tag verification are finished.'],
+                ]);
+            }
+
+            $paymentState = app(\App\Services\CollectionPaymentService::class)->getPaymentState($booking);
+            $outstandingMinor = (int) ($paymentState['outstanding_minor'] ?? 0);
+            if ($outstandingMinor > 0) {
+                $formattedOutstanding = app(\App\Services\CurrencyService::class)->formatMinor($outstandingMinor, $booking->currency ?: 'GBP');
+                throw ValidationException::withMessages([
+                    'booking' => ["Cannot assign Final Delivery Person — Customer has {$formattedOutstanding} remaining to pay."],
+                ]);
+            }
+        }
+
         $customerInfo = $this->extractBookingAddressAndPostcode($booking);
         $matchedPostcode = null;
         if ($customerInfo['postcode_compact'] !== '') {

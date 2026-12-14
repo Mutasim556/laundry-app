@@ -48,6 +48,7 @@ Route::middleware(['auth:delivery_person', 'delivery_person.active'])->group(fun
     Route::get('bookings/{booking}/store-location', [DeliveryPersonBookingController::class, 'storeLocation'])->name('bookings.store-location');
     Route::post('bookings/{booking}/mark-picked-up', [DeliveryPersonBookingController::class, 'markPickedUp'])->name('bookings.mark-picked-up');
     Route::post('bookings/{booking}/store-handover', [DeliveryPersonBookingController::class, 'requestStoreHandover'])->name('bookings.store-handover');
+    Route::post('bookings/{booking}/navigation/route', [DeliveryPersonBookingController::class, 'navigationRoute'])->middleware('throttle:120,1')->name('bookings.navigation.route');
     Route::post('pickup-requests/{pickupRequest}/accept', [DeliveryPersonBookingController::class, 'acceptPickupRequest'])->name('pickup-requests.accept');
     Route::post('pickup-requests/{pickupRequest}/decline', [DeliveryPersonBookingController::class, 'declinePickupRequest'])->name('pickup-requests.decline');
     Route::post('bookings/{booking}/confirm-store-pickup', [DeliveryPersonBookingController::class, 'confirmStorePickup'])->name('bookings.confirm-store-pickup');
@@ -79,6 +80,7 @@ Route::middleware(['auth:delivery_person', 'delivery_person.active'])->group(fun
     Route::get('withdrawals/{withdrawal}', [DeliveryPersonWithdrawalController::class, 'show'])->name('withdrawals.show');
 
     Route::post('bookings/{booking}/store-handover', [DeliveryPersonBookingController::class, 'requestStoreHandover'])->name('bookings.store-handover');
+    Route::post('bookings/{booking}/navigation/route', [DeliveryPersonBookingController::class, 'navigationRoute'])->middleware('throttle:120,1')->name('bookings.navigation.route');
     Route::post('bookings/{booking}/tags', [\App\Http\Controllers\DeliveryPersonPortal\DeliveryPersonTagController::class, 'assignToBooking'])->name('bookings.tags.assign');
     Route::delete('bookings/{booking}/tags/{tag}', [\App\Http\Controllers\DeliveryPersonPortal\DeliveryPersonTagController::class, 'unassignFromBooking'])->name('bookings.tags.unassign');
 

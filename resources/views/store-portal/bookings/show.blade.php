@@ -61,9 +61,117 @@
     </div>
 </div>
 
+@if($booking->isStoreFinalizationWorkflow())
+    @php
+        $spHandoverAccepted = $booking->storeHandovers()
+            ->where('store_id', auth('store')->user()?->store_id)
+            ->where('status', \App\Models\BookingStoreHandover::STATUS_ACCEPTED)
+            ->exists();
+        $spStoreFinalized = $booking->isStoreFinalized();
+    @endphp
+    <div class="sp-card p-3 p-md-4 mb-3" style="background: #FFFFFF; border-color: #FDE68A;">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+                <h6 class="fw-bold mb-0 text-dark"><i class="mdi mdi-clipboard-check-outline text-warning-emphasis me-1"></i>Booking Review &amp; Finalization</h6>
+                <div class="small text-muted">Review actual laundry items, save draft changes, and finalize the booking to notify the Customer.</div>
+            </div>
+            <span class="badge rounded-pill px-3 py-1 {{ $spStoreFinalized ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning-emphasis' }}">
+                {{ $spStoreFinalized ? 'Finalized by Store' : ($spHandoverAccepted ? 'Ready for Finalization' : 'Awaiting Handover Acceptance') }}
+            </span>
+        </div>
+
+        @if($spHandoverAccepted && !$spStoreFinalized)
+            <div class="d-flex flex-wrap gap-2 mt-3">
+                <a href="{{ route('store.bookings.edit', $booking) }}" class="btn btn-sm btn-outline-primary fw-semibold px-3">
+                    <i class="mdi mdi-pencil-outline me-1"></i>Review &amp; Edit Laundry
+                </a>
+                <button type="button" id="btnSpSaveDraft" class="btn btn-sm btn-outline-secondary fw-semibold px-3" data-url="{{ route('store.bookings.draft-save', $booking) }}">
+                    <i class="mdi mdi-content-save-outline me-1"></i>Save Draft
+                </button>
+                <button type="button" id="btnSpOpenFinalizeModal" class="btn btn-sm btn-warning fw-bold px-3 text-dark" data-bs-toggle="modal" data-bs-target="#spFinalizeBookingModal">
+                    <i class="mdi mdi-check-decagram me-1"></i>Finalize Booking
+                </button>
+            </div>
+            <div id="spFinalizationFeedback" class="small mt-2 d-none"></div>
+        @elseif($spStoreFinalized)
+            <div class="small text-success fw-semibold mt-2">
+                <i class="mdi mdi-check-circle me-1"></i>Finalized on {{ optional($booking->store_finalized_at)->format('d M Y, H:i') }}. Customer payment email queued.
+            </div>
+        @endif
+    </div>
+
+    @if($spHandoverAccepted && !$spStoreFinalized)
+    <div class="modal fade" id="spFinalizeBookingModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header" style="background: #FFF8E5;">
+                    <h6 class="modal-title fw-bold">Confirm Store Finalization</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body small">
+                    <p class="mb-2">Finalizing <strong>{{ $booking->reference }}</strong> will lock the final amount, create the Store Earnings snapshot, and automatically send the payment email to the Customer.</p>
+                    <div id="spFinalizeModalError" class="alert alert-danger py-2 d-none"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="btnSpConfirmFinalize" class="btn btn-sm btn-warning fw-bold text-dark" data-url="{{ route('store.bookings.finalize', $booking) }}">
+                        Confirm &amp; Finalize Booking
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        var csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        var draftBtn = document.getElementById('btnSpSaveDraft');
+        var feedback = document.getElementById('spFinalizationFeedback');
+        var confirmBtn = document.getElementById('btnSpConfirmFinalize');
+        var modalErr = document.getElementById('spFinalizeModalError');
+
+        if (draftBtn) {
+            draftBtn.addEventListener('click', async function () {
+                draftBtn.disabled = true;
+                try {
+                    var res = await fetch(draftBtn.dataset.url, { method: 'POST', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } });
+                    var data = await res.json();
+                    if (!res.ok) throw new Error(data.message || 'Failed to save draft.');
+                    feedback.className = 'small mt-2 text-success fw-semibold';
+                    feedback.textContent = data.message || 'Draft saved successfully.';
+                } catch (e) {
+                    feedback.className = 'small mt-2 text-danger fw-semibold';
+                    feedback.textContent = e.message;
+                } finally {
+                    draftBtn.disabled = false;
+                }
+            });
+        }
+
+        if (confirmBtn) {
+            confirmBtn.addEventListener('click', async function () {
+                confirmBtn.disabled = true;
+                modalErr.classList.add('d-none');
+                try {
+                    var res = await fetch(confirmBtn.dataset.url, { method: 'POST', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf } });
+                    var data = await res.json();
+                    if (!res.ok) throw new Error(data.message || 'Failed to finalize booking.');
+                    window.location.reload();
+                } catch (e) {
+                    modalErr.textContent = e.message;
+                    modalErr.classList.remove('d-none');
+                    confirmBtn.disabled = false;
+                }
+            });
+        }
+    });
+    </script>
+    @endif
+@endif
+
 <!-- 2. Services & Items (Operational Details) -->
 @php
     $spPricingComplete = $isFinanciallyVisible
+        || ($booking->isStoreFinalizationWorkflow() && $booking->operationalItems()->exists())
         || ((bool) ($pricingSummary['is_pricing_complete'] ?? false)
             && in_array(\App\Models\Booking::STATUS_FINALIZED, $booking->getCompletedOperationalStatuses(), true));
     $spTotalMinor = (int) ($paymentState['total_minor'] ?? $pricingSummary['final_total_minor'] ?? $pricingSummary['calculated_total_minor'] ?? 0);
@@ -144,7 +252,10 @@
         <div class="sp-card p-3 p-md-4 h-100" style="background: #EFF6FF; border-color: #93C5FD;">
             <h6 class="fw-bold mb-3" style="color: #1D4ED8;"><i class="mdi mdi-account me-1"></i>Customer &amp; Collection</h6>
             <div class="small mb-2"><span class="text-muted">Customer:</span> <strong style="color: #171717;">{{ $booking->customer_name }}</strong></div>
-            <div class="small mb-2"><span class="text-muted">Address:</span> <strong style="color: #171717;">{{ $addr['full_address'] ?? $addr['address_line'] ?? 'Not provided' }}</strong></div>
+            @php
+                $spFullAddress = trim((string) ($addr['selected_address'] ?? $addr['full_address'] ?? $addr['address_line'] ?? implode(' ', array_filter([$addr['address_line_1'] ?? '', $addr['address_line_2'] ?? '']))));
+            @endphp
+            <div class="small mb-2"><span class="text-muted">Address:</span> <strong style="color: #171717;">{{ $spFullAddress !== '' ? $spFullAddress : 'Not provided' }}</strong></div>
             @if(!empty($addr['postcode']))
                 <div class="small mb-2"><span class="text-muted">Postcode:</span> <strong>{{ $addr['postcode'] }}</strong></div>
             @endif

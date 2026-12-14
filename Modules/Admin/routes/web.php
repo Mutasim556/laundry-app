@@ -80,6 +80,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('settings/customer-wallet', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'updateSettings'])->name('settings.customer-wallet.update');
             Route::get('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'index'])->name('settings.booking-otp');
             Route::post('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'update'])->name('settings.booking-otp.update');
+            Route::get('settings/delivery-person-navigation', [\Modules\Admin\App\Http\Controllers\DeliveryPersonNavigationSettingController::class, 'index'])->name('settings.dp-navigation');
+            Route::post('settings/delivery-person-navigation', [\Modules\Admin\App\Http\Controllers\DeliveryPersonNavigationSettingController::class, 'update'])->name('settings.dp-navigation.update');
             Route::get('customer-wallets', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'index'])->name('customer-wallets.index');
             Route::get('customer-wallets/booking-initial-payments', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'bookingInitialPayments'])->name('customer-wallets.booking-initial-payments');
             Route::get('customer-wallets/bookings/{booking}/release-preview', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'releasePreview'])->name('customer-wallets.release-preview');

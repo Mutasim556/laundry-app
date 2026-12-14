@@ -1,4 +1,5 @@
-@extends('delivery-person-portal.layouts.app')
+@extends($portalLayout ?? 'delivery-person-portal.layouts.app')
+@php $rp = $portalRoutePrefix ?? 'delivery-person.bookings'; @endphp
 @section('title', 'Manage Booking ' . $booking->reference)
 @section('page_title', 'Manage Booking ' . $booking->reference)
 
@@ -60,7 +61,7 @@
 <!-- Header matching Admin Booking Edit -->
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
-        <a href="{{ route('delivery-person.bookings.show', $booking) }}" class="small text-decoration-none fw-semibold text-primary d-inline-block mb-1">
+        <a href="{{ route($rp . '.show', $booking) }}" class="small text-decoration-none fw-semibold text-primary d-inline-block mb-1">
             &larr; Back to Booking Details
         </a>
         <h4 class="fw-bold mb-0 text-dark">Manage Booking {{ $booking->reference }}</h4>
@@ -91,7 +92,7 @@
 </div>
 
 <!-- Operational Services & Items -->
-<form method="POST" action="{{ route('delivery-person.bookings.update', $booking) }}" id="dpBookingEditForm">
+<form method="POST" action="{{ route($rp . '.update', $booking) }}" id="dpBookingEditForm">
     @csrf
     @method('PUT')
 
@@ -310,7 +311,7 @@
     </div>
 
     <div class="position-sticky bottom-0 bg-white border-top p-3 d-flex justify-content-end gap-2 rounded-3 shadow-sm">
-        <a href="{{ route('delivery-person.bookings.show', $booking) }}" class="btn btn-sm btn-light px-3">Cancel</a>
+        <a href="{{ route($rp . '.show', $booking) }}" class="btn btn-sm btn-light px-3">Cancel</a>
         <button type="submit" class="btn btn-sm btn-yellow-add px-4">Save Booking Changes</button>
     </div>
 </form>
@@ -511,7 +512,7 @@
         $('#dpAddCategoryError').addClass('d-none');
 
         $.ajax({
-            url: @json(route('delivery-person.bookings.categories.add', $booking)),
+            url: @json(route($rp . '.categories.add', $booking)),
             method: 'POST',
             headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
             data: { category_id: catId },
@@ -537,7 +538,7 @@
     $('#dpConfirmRemoveCatBtn').on('click', function () {
         if (!pendingRemoveCatId) return;
         const $btn = $(this).prop('disabled', true);
-        const url = @json(route('delivery-person.bookings.categories.remove', [$booking, '__CAT__'])).replace('__CAT__', pendingRemoveCatId);
+        const url = @json(route($rp . '.categories.remove', [$booking, '__CAT__'])).replace('__CAT__', pendingRemoveCatId);
 
         $.ajax({
             url: url,

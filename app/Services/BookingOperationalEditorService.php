@@ -94,7 +94,7 @@ class BookingOperationalEditorService
         }
 
         return $catRecord->origin_type === BookingOperationalCategory::ORIGIN_DELIVERY_PERSON
-            && (int) $catRecord->origin_actor_id === (int) $person->id;
+            && (int) $catRecord->origin_actor_id === (int) $person?->id;
     }
 
     /**
@@ -302,7 +302,7 @@ class BookingOperationalEditorService
 
             if ($existing && $existing->is_removed) {
                 // Only restore if not a customer/admin category; otherwise if it was this DP's removed category, restore ownership cleanly
-                if ($existing->origin_type === BookingOperationalCategory::ORIGIN_DELIVERY_PERSON && (int) $existing->origin_actor_id === (int) $person->id) {
+                if ($existing->origin_type === BookingOperationalCategory::ORIGIN_DELIVERY_PERSON && (int) $existing->origin_actor_id === (int) $person?->id) {
                     $existing->update([
                         'is_removed' => false,
                         'removed_by_type' => null,
@@ -320,7 +320,7 @@ class BookingOperationalEditorService
                     'item_category_id' => $category->id,
                     'category_name' => $category->name,
                     'origin_type' => BookingOperationalCategory::ORIGIN_DELIVERY_PERSON,
-                    'origin_actor_id' => $person->id,
+                    'origin_actor_id' => $person?->id,
                     'is_removed' => false,
                 ]);
             }
@@ -331,15 +331,15 @@ class BookingOperationalEditorService
             BookingAuditLog::create([
                 'booking_id' => $locked->id,
                 'actor_type' => 'delivery_person',
-                'actor_id' => $person->id,
-                'actor_name' => $person->full_name,
+                'actor_id' => $person?->id,
+                'actor_name' => $person?->full_name,
                 'action' => 'category_added_by_dp',
-                'summary' => "Added service category {$category->name} by Delivery Person {$person->full_name} ({$person->code}).",
+                'summary' => "Added service category {$category->name} by Delivery Person {$person?->full_name} ({$person?->code}).",
                 'changes' => [
                     'category_id' => $category->id,
                     'category_name' => $category->name,
                     'origin_type' => BookingOperationalCategory::ORIGIN_DELIVERY_PERSON,
-                    'origin_actor_id' => $person->id,
+                    'origin_actor_id' => $person?->id,
                 ],
             ]);
 
@@ -381,7 +381,7 @@ class BookingOperationalEditorService
             $catRecord->update([
                 'is_removed' => true,
                 'removed_by_type' => 'delivery_person',
-                'removed_by_id' => $person->id,
+                'removed_by_id' => $person?->id,
                 'removed_at' => now(),
                 'removal_reason' => $reason ? trim($reason) : 'Removed by Delivery Person during collection edit',
             ]);
@@ -391,7 +391,7 @@ class BookingOperationalEditorService
                 'category_id' => $categoryId,
                 'category_name' => $catRecord->category_name,
                 'reason' => $catRecord->removal_reason,
-                'removed_by_delivery_person_id' => $person->id,
+                'removed_by_delivery_person_id' => $person?->id,
                 'removed_at' => now()->toIso8601String(),
             ]);
             $locked->removed_operational_categories = $currentRemoved->values()->all();
@@ -401,8 +401,8 @@ class BookingOperationalEditorService
             BookingAuditLog::create([
                 'booking_id' => $locked->id,
                 'actor_type' => 'delivery_person',
-                'actor_id' => $person->id,
-                'actor_name' => $person->full_name,
+                'actor_id' => $person?->id,
+                'actor_name' => $person?->full_name,
                 'action' => 'category_removed_by_dp',
                 'summary' => "Removed Delivery Person-added category {$catRecord->category_name}.",
                 'changes' => [
@@ -421,7 +421,7 @@ class BookingOperationalEditorService
      *
      * @param array<string, mixed> $payload
      */
-    public function saveDeliveryPersonBookingEdit(Booking $booking, DeliveryPerson $person, array $payload): void
+    public function saveDeliveryPersonBookingEdit(Booking $booking, ?DeliveryPerson $person, array $payload): void
     {
         DB::transaction(function () use ($booking, $person, $payload) {
             $this->syncSnapshotCustomerCategories($booking);
@@ -445,10 +445,10 @@ class BookingOperationalEditorService
                                 'item_category_id' => $catId,
                                 'category_name' => $cat->name,
                                 'origin_type' => BookingOperationalCategory::ORIGIN_DELIVERY_PERSON,
-                                'origin_actor_id' => $person->id,
+                                'origin_actor_id' => $person?->id,
                                 'is_removed' => false,
                             ]);
-                        } elseif ($exists->is_removed && $exists->origin_type === BookingOperationalCategory::ORIGIN_DELIVERY_PERSON && (int) $exists->origin_actor_id === (int) $person->id) {
+                        } elseif ($exists->is_removed && $exists->origin_type === BookingOperationalCategory::ORIGIN_DELIVERY_PERSON && (int) $exists->origin_actor_id === (int) $person?->id) {
                             $exists->update(['is_removed' => false, 'removed_at' => null, 'removed_by_type' => null, 'removed_by_id' => null]);
                         }
                     }
@@ -475,7 +475,7 @@ class BookingOperationalEditorService
                 $catRecord->update([
                     'is_removed' => true,
                     'removed_by_type' => 'delivery_person',
-                    'removed_by_id' => $person->id,
+                    'removed_by_id' => $person?->id,
                     'removed_at' => now(),
                     'removal_reason' => trim((string) ($rmEntry['reason'] ?? 'Removed during collection edit')),
                 ]);
@@ -546,7 +546,7 @@ class BookingOperationalEditorService
                         'item_category_id' => $catId,
                         'category_name' => $svc->category?->name ?? 'Service Category',
                         'origin_type' => BookingOperationalCategory::ORIGIN_DELIVERY_PERSON,
-                        'origin_actor_id' => $person->id,
+                        'origin_actor_id' => $person?->id,
                         'is_removed' => false,
                     ]);
                 }
@@ -574,7 +574,7 @@ class BookingOperationalEditorService
                     'line_total_minor' => 0,
                     'is_price_overridden' => false,
                     'origin_type' => BookingOperationalCategory::ORIGIN_DELIVERY_PERSON,
-                    'origin_actor_id' => $person->id,
+                    'origin_actor_id' => $person?->id,
                     'adjustment_reason' => ! empty($newRow['item_notes']) ? trim((string) $newRow['item_notes']) : null,
                 ]);
                 $created->line_total_minor = $created->computeLineTotalMinor();
@@ -587,12 +587,12 @@ class BookingOperationalEditorService
             BookingAuditLog::create([
                 'booking_id' => $locked->id,
                 'actor_type' => 'delivery_person',
-                'actor_id' => $person->id,
-                'actor_name' => $person->full_name,
+                'actor_id' => $person?->id,
+                'actor_name' => $person?->full_name,
                 'action' => 'collection_booking_edited_by_dp',
-                'summary' => "Booking operational items/categories updated by Delivery Person {$person->full_name} ({$person->code}).",
+                'summary' => "Booking operational items/categories updated by Delivery Person {$person?->full_name} ({$person?->code}).",
                 'changes' => [
-                    'delivery_person_id' => $person->id,
+                    'delivery_person_id' => $person?->id,
                     'updated_items' => $changes,
                     'deleted_item_ids' => $deletedItemIds,
                     'added_category_ids' => $payload['added_category_ids'] ?? [],

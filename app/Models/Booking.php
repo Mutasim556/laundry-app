@@ -13,6 +13,9 @@ class Booking extends Model
 {
     use HasFactory;
 
+    public const WORKFLOW_VERSION_LEGACY = 1;
+    public const WORKFLOW_VERSION_STORE_FINALIZATION = 2;
+
     public const STATUS_CONFIRMED = 'confirmed';
     public const STATUS_AWAITING_COLLECTION = 'awaiting_collection';
     public const STATUS_COLLECTED = 'collected';
@@ -184,13 +187,73 @@ class Booking extends Model
 
     public function getOperationalStageProgress(): array
     {
-        $keys = array_keys(self::OPERATIONAL_STATUSES);
+        if ($this->isStoreFinalizationWorkflow()) {
+            $completedKeys = $this->getCompletedOperationalStatuses();
+            $isFinished = $this->isOperationalWorkflowFinished();
+            $hasHandoverRequested = $this->storeHandovers()->exists();
+            $hasHandoverAccepted = $this->storeHandovers()->where('status', BookingStoreHandover::STATUS_ACCEPTED)->exists();
+            $isStoreFinalized = $this->isStoreFinalized();
+
+            $v2Stages = [
+                ['key' => self::STATUS_PROCESSING, 'label' => 'Processing', 'done' => in_array(self::STATUS_PROCESSING, $completedKeys, true) || $this->booking_status === self::STATUS_CONFIRMED],
+                ['key' => self::STATUS_STORE_ASSIGNED, 'label' => 'Store Assigned', 'done' => in_array(self::STATUS_STORE_ASSIGNED, $completedKeys, true) || $this->assigned_store_id !== null],
+                ['key' => self::STATUS_DELIVERY_MAN_ASSIGNED, 'label' => 'Collection Delivery Person Assigned', 'done' => in_array(self::STATUS_DELIVERY_MAN_ASSIGNED, $completedKeys, true) || $this->currentCollectionAssignment()->exists()],
+                ['key' => self::STATUS_DELIVERY_MAN_PICKED_UP, 'label' => 'Laundry Picked Up', 'done' => in_array(self::STATUS_DELIVERY_MAN_PICKED_UP, $completedKeys, true)],
+                ['key' => 'store_handover_requested', 'label' => 'Store Handover Requested', 'done' => $hasHandoverRequested],
+                ['key' => self::STATUS_STORE_RECEIVED, 'label' => 'Store Received', 'done' => $hasHandoverAccepted || in_array(self::STATUS_STORE_RECEIVED, $completedKeys, true)],
+                ['key' => 'store_reviewing', 'label' => 'Store Reviewing Laundry', 'done' => $isStoreFinalized],
+                ['key' => self::STATUS_FINALIZED, 'label' => 'Store Finalized', 'done' => $isStoreFinalized],
+                ['key' => self::STATUS_STORE_PROCESSING, 'label' => 'Store Processing', 'done' => in_array(self::STATUS_STORE_PROCESSING, $completedKeys, true)],
+                ['key' => self::STATUS_STORE_COMPLETE, 'label' => 'Store Complete', 'done' => in_array(self::STATUS_STORE_COMPLETE, $completedKeys, true)],
+                ['key' => self::STATUS_DELIVERY_MAN_ASSIGNED_FOR_STORE_PICKUP, 'label' => 'Final Delivery Person Assigned', 'done' => in_array(self::STATUS_DELIVERY_MAN_ASSIGNED_FOR_STORE_PICKUP, $completedKeys, true) || $this->currentFinalDeliveryAssignment()->exists()],
+                ['key' => self::STATUS_ON_DELIVERY, 'label' => 'On Delivery', 'done' => in_array(self::STATUS_ON_DELIVERY, $completedKeys, true)],
+                ['key' => self::STATUS_COMPLETED, 'label' => 'Completed', 'done' => in_array(self::STATUS_COMPLETED, $completedKeys, true)],
+            ];
+
+            $stages = [];
+            $currentStep = 0;
+            $currentLabel = $this->getStatusLabel();
+            $foundCurrent = false;
+            foreach ($v2Stages as $idx => $item) {
+                $isDone = (bool) $item['done'];
+                $isCurrent = false;
+                if (! $isFinished && ! $foundCurrent && ! $isDone) {
+                    $isCurrent = true;
+                    $foundCurrent = true;
+                    $currentStep = $idx + 1;
+                    $currentLabel = $item['label'];
+                }
+                $stages[] = [
+                    'key' => $item['key'],
+                    'label' => $item['label'],
+                    'step' => $idx + 1,
+                    'is_completed' => $isDone,
+                    'is_current' => $isCurrent,
+                    'state' => $isDone ? 'completed' : ($isCurrent ? 'current' : 'upcoming'),
+                ];
+            }
+
+            return [
+                'current_stage_key' => $this->booking_status,
+                'current_stage_label' => $currentLabel,
+                'current_step_number' => $isFinished ? count($v2Stages) : $currentStep,
+                'completed_count' => count(array_filter($stages, fn ($s) => $s['is_completed'])),
+                'total_steps' => count($v2Stages),
+                'is_finished' => $isFinished,
+                'is_cancelled' => $this->booking_status === self::STATUS_CANCELLED,
+                'stages' => $stages,
+            ];
+        }
+
+        $stageMap = self::OPERATIONAL_STATUSES;
+
+        $keys = array_keys($stageMap);
         $completedKeys = $this->getCompletedOperationalStatuses();
         $isFinished = $this->isOperationalWorkflowFinished();
         $currentIdx = array_search($this->booking_status, $keys, true);
 
         $stages = [];
-        foreach (self::OPERATIONAL_STATUSES as $key => $label) {
+        foreach ($stageMap as $key => $label) {
             $isDone = in_array($key, $completedKeys, true);
             $isCurrent = ! $isFinished && $this->booking_status === $key;
             $stages[] = [
@@ -205,7 +268,7 @@ class Booking extends Model
 
         return [
             'current_stage_key' => $this->booking_status,
-            'current_stage_label' => $this->getStatusLabel(),
+            'current_stage_label' => $stageMap[$this->booking_status] ?? $this->getStatusLabel(),
             'current_step_number' => $currentIdx === false ? 0 : ($currentIdx + 1),
             'completed_count' => count($completedKeys),
             'total_steps' => count($keys),
@@ -230,6 +293,7 @@ class Booking extends Model
         'contact_snapshot',
         'payment_gateway',
         'payment_status',
+        'workflow_version',
         'booking_status',
         'completed_operational_stages',
         'is_locked',
@@ -502,6 +566,21 @@ class Booking extends Model
     public function currentInvoice(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(BookingInvoice::class)->where('is_current', true)->latest('revision_number');
+    }
+
+    public function notificationLogs(): HasMany
+    {
+        return $this->hasMany(BookingNotificationLog::class);
+    }
+
+    public function isStoreFinalizationWorkflow(): bool
+    {
+        return (int) ($this->workflow_version ?? self::WORKFLOW_VERSION_LEGACY) >= self::WORKFLOW_VERSION_STORE_FINALIZATION;
+    }
+
+    public function isStoreFinalized(): bool
+    {
+        return $this->store_finalized_at !== null;
     }
 
     public function isInvoiceEligible(CurrencyService $currencyService): bool

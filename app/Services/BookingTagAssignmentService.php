@@ -68,16 +68,18 @@ class BookingTagAssignmentService
                 ]);
             }
 
-            if ($lockedBooking->collection_otp_verified_at === null) {
-                throw ValidationException::withMessages([
-                    'tag_code' => 'Customer Collection OTP verification must be completed before tagging items for Store handover.',
-                ]);
-            }
+            if (! $lockedBooking->isStoreFinalizationWorkflow()) {
+                if ($lockedBooking->collection_otp_verified_at === null) {
+                    throw ValidationException::withMessages([
+                        'tag_code' => 'Customer Collection OTP verification must be completed before tagging items for Store handover.',
+                    ]);
+                }
 
-            if (! in_array(Booking::STATUS_DELIVERY_MAN_PICKED_UP, $lockedBooking->getCompletedOperationalStatuses(), true)) {
-                throw ValidationException::withMessages([
-                    'tag_code' => 'Mark the booking as Picked Up from Customer before assigning physical tags for Store handover.',
-                ]);
+                if (! in_array(Booking::STATUS_DELIVERY_MAN_PICKED_UP, $lockedBooking->getCompletedOperationalStatuses(), true)) {
+                    throw ValidationException::withMessages([
+                        'tag_code' => 'Mark the booking as Picked Up from Customer before assigning physical tags for Store handover.',
+                    ]);
+                }
             }
 
             $currentHandover = $lockedBooking->currentStoreHandover()->lockForUpdate()->first();
