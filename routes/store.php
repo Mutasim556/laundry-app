@@ -23,6 +23,12 @@ Route::middleware(['auth:store', 'store.active'])->group(function () {
     Route::get('/dashboard', [StoreDashboardController::class, 'dashboard'])->name('dashboard');
     Route::get('/bookings', [StoreDashboardController::class, 'bookings'])->name('bookings.index');
     Route::get('/bookings/{booking}', [StoreDashboardController::class, 'showBooking'])->name('bookings.show');
+    Route::get('/bookings/{booking}/edit', [StoreDashboardController::class, 'editBooking'])->name('bookings.edit');
+    Route::put('/bookings/{booking}', [StoreDashboardController::class, 'updateBooking'])->name('bookings.update');
+    Route::post('/bookings/{booking}/categories', [StoreDashboardController::class, 'addBookingCategory'])->name('bookings.categories.add');
+    Route::delete('/bookings/{booking}/categories/{category}', [StoreDashboardController::class, 'removeBookingCategory'])->name('bookings.categories.remove');
+    Route::post('/bookings/{booking}/draft-save', [StoreDashboardController::class, 'saveBookingDraft'])->name('bookings.draft-save');
+    Route::post('/bookings/{booking}/finalize', [StoreDashboardController::class, 'finalizeBooking'])->name('bookings.finalize');
     Route::post('/bookings/{booking}/mark-complete', [StoreDashboardController::class, 'markStoreComplete'])->name('bookings.mark-complete');
     Route::post('/bookings/{booking}/pickup-request', [StoreDashboardController::class, 'requestStorePickup'])->name('bookings.pickup-request');
     Route::get('/handovers', [StoreDashboardController::class, 'handovers'])->name('handovers.index');

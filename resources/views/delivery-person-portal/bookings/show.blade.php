@@ -36,8 +36,11 @@
                 &bull; Slot: {{ $booking->collection_slot_label ?: ($schedule['collection_date'] ?? '-') }}
             </div>
         </div>
+        @php
+            $isV2 = $booking->isStoreFinalizationWorkflow();
+        @endphp
         <div class="d-flex flex-wrap gap-2">
-            @if($ctx['can_edit_collection'])
+            @if(!$isV2 && $ctx['can_edit_collection'])
                 <a href="{{ route('delivery-person.bookings.edit', $booking) }}" class="btn btn-sm dp-btn-yellow px-3">
                     <i class="mdi mdi-pencil-outline me-1"></i>Edit Booking
                 </a>
@@ -46,13 +49,51 @@
     </div>
 
     @php
+        $stepDoneStyle = 'background-color: #DCFCE7; color: #15803D; border: 1px solid #86EFAC;';
+        $stepActiveStyle = 'background-color: #FEF3C7; color: #92400E; border: 1px solid #FDE68A;';
+        $stepWaitStyle = 'background-color: #F1F5F9; color: #475569; border: 1px solid #CBD5E1;';
+    @endphp
+    @if($isV2)
+        @php
+            $v2TagsDone = $booking->activeTagAssignments()->exists();
+            $v2PhotosDone = $booking->pickupPhotos()->exists();
+            $v2PickupDone = in_array(\App\Models\Booking::STATUS_DELIVERY_MAN_PICKED_UP, $completedStages, true);
+            $v2HandoverReq = $booking->storeHandovers()->exists();
+            $v2HandoverAcc = $booking->storeHandovers()->where('status', 'accepted')->exists();
+        @endphp
+        <div class="row g-2 text-center small">
+            <div class="col-6 col-md">
+                <div class="p-2 rounded-3 fw-semibold" style="{{ $v2TagsDone ? $stepDoneStyle : $stepActiveStyle }}">
+                    @if($v2TagsDone)<i class="mdi mdi-check-circle me-1"></i>@endif 1. QR Tags Attached
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="p-2 rounded-3 fw-semibold" style="{{ $v2PhotosDone ? $stepDoneStyle : $stepWaitStyle }}">
+                    @if($v2PhotosDone)<i class="mdi mdi-check-circle me-1"></i>@endif 2. Pickup Photos (Optional)
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="p-2 rounded-3 fw-semibold" style="{{ $v2PickupDone ? $stepDoneStyle : ($v2TagsDone ? $stepActiveStyle : $stepWaitStyle) }}">
+                    @if($v2PickupDone)<i class="mdi mdi-check-circle me-1"></i>@endif 3. Pickup Confirmed
+                </div>
+            </div>
+            <div class="col-6 col-md">
+                <div class="p-2 rounded-3 fw-semibold" style="{{ $v2HandoverReq ? $stepDoneStyle : ($v2PickupDone ? $stepActiveStyle : $stepWaitStyle) }}">
+                    @if($v2HandoverReq)<i class="mdi mdi-check-circle me-1"></i>@endif 4. Handover Requested
+                </div>
+            </div>
+            <div class="col-12 col-md">
+                <div class="p-2 rounded-3 fw-semibold" style="{{ $v2HandoverAcc ? $stepDoneStyle : ($v2HandoverReq ? $stepActiveStyle : $stepWaitStyle) }}">
+                    @if($v2HandoverAcc)<i class="mdi mdi-check-circle me-1"></i>@endif 5. Handover Accepted
+                </div>
+            </div>
+        </div>
+    @else
+    @php
         $step1Done = (bool) $pricingSummary['is_pricing_complete'];
         $step2Done = $isOtpVerified;
         $step3Done = $isPaymentPaid;
         $step4Done = $isFinalized;
-        $stepDoneStyle = 'background-color: #DCFCE7; color: #15803D; border: 1px solid #86EFAC;';
-        $stepActiveStyle = 'background-color: #FEF3C7; color: #92400E; border: 1px solid #FDE68A;';
-        $stepWaitStyle = 'background-color: #F1F5F9; color: #475569; border: 1px solid #CBD5E1;';
     @endphp
     <div class="row g-2 text-center small">
         <div class="col-6 col-md-3">
@@ -76,6 +117,7 @@
             </div>
         </div>
     </div>
+    @endif
 </div>
 
 <div class="row g-3">
@@ -240,7 +282,8 @@
             $isTestingOtpMode = $otpModeService->isTestingModeActive();
             $testingOtpCode = $otpModeService->getTestOtpCode();
         @endphp
-        <div class="col-12 col-lg-6">
+        @if(!$isV2)
+        <div class="col-12 {{ $isV2 ? 'col-lg-5 order-2' : 'col-lg-6' }}">
             <div class="dp-card p-3 h-100">
                 <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
                     <h6 class="fw-bold mb-0"><i class="mdi mdi-shield-check-outline text-primary me-1"></i>Collection Confirmation OTP</h6>
@@ -251,10 +294,14 @@
                 @if($isOtpVerified)
                     <div class="alert alert-success py-2 small mb-0">
                     @if($booking->collection_otp_verified_at)
-                        <i class="mdi mdi-check-circle me-1"></i>OTP Verified at {{ $booking->collection_otp_verified_at->format('d M Y, H:i') }}.
+                        @if($isV2 && !\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::isOtpRequired())
+                            <i class="mdi mdi-check-circle me-1"></i>Previously verified at {{ $booking->collection_otp_verified_at->format('d M Y, H:i') }}. OTP is currently not required.
+                        @else
+                            <i class="mdi mdi-check-circle me-1"></i>OTP Verified at {{ $booking->collection_otp_verified_at->format('d M Y, H:i') }}.
+                        @endif
                     @else
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                            <span><i class="mdi mdi-check-circle me-1"></i>OTP Verification Disabled by Admin — Ready to Verify &amp; Finalize.</span>
+                            <span><i class="mdi mdi-check-circle me-1"></i>Collection OTP verification is disabled by Admin. You can confirm pickup after completing the required collection steps.</span>
                             <form method="POST" action="{{ route('delivery-person.bookings.verify-without-otp', $booking) }}" class="m-0">
                                 @csrf
                                 <button type="submit" class="btn btn-warning btn-sm fw-bold text-dark" style="background-color:#FFC629;border-color:#FFC629;">
@@ -286,6 +333,7 @@
             </div>
         </div>
     @endif
+    @endif
 
     <!-- Step 3: Customer Payment Collection & Finalize -->
     @php
@@ -305,10 +353,10 @@
             default => 'bg-warning-subtle text-warning-emphasis',
         };
     @endphp
-    <div class="col-12 col-lg-6">
+    <div class="col-12 {{ $isV2 ? 'col-lg-5 order-2' : 'col-lg-6' }}">
         <div class="dp-card p-3 h-100">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="fw-bold mb-0"><i class="mdi mdi-credit-card-outline text-success me-1"></i>Customer Payment</h6>
+                <h6 class="fw-bold mb-0"><i class="mdi mdi-credit-card-outline text-success me-1"></i>{{ $isV2 ? 'Booking Estimate & Initial Payment' : 'Customer Payment' }}</h6>
                 <span class="badge {{ $financialBadgeClass }}" id="dpPaymentStatusBadge">
                     {{ $financialStatusLabel }}
                 </span>
@@ -328,16 +376,40 @@
                     <span class="badge {{ $isPricingFinalized ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-warning-emphasis' }}" id="dpPricingStatusBadge">{{ $pricingLabel }}</span>
                 </div>
                 <div class="d-flex justify-content-between mb-1"><span>Confirmed Paid / Advance:</span><strong class="text-success" id="dpConfirmedPaidText">{{ $currencyService->formatMinor($paymentState['confirmed_paid_minor'], $booking->currency) }}</strong></div>
-                <div class="d-flex justify-content-between border-top pt-1 mt-1 mb-2"><span>Outstanding Balance:</span><strong class="text-danger" id="dpOutstandingText">{{ $currencyService->formatMinor($paymentState['outstanding_minor'], $booking->currency) }}</strong></div>
+                @if($isV2 && !$booking->isStoreFinalized())
+                    <div class="d-flex justify-content-between border-top pt-1 mt-1 mb-1"><span>Estimated Remaining Balance:</span><strong class="text-warning-emphasis" id="dpOutstandingText">{{ $currencyService->formatMinor($paymentState['outstanding_minor'], $booking->currency) }} (Estimate Only)</strong></div>
+                    <div class="small text-muted mb-2">Final payment will be calculated after Store inspection and finalization.</div>
+                @else
+                    <div class="d-flex justify-content-between border-top pt-1 mt-1 mb-2"><span>Outstanding Balance:</span><strong class="text-danger" id="dpOutstandingText">{{ $currencyService->formatMinor($paymentState['outstanding_minor'], $booking->currency) }}</strong></div>
+                @endif
                 <div class="d-flex justify-content-between mb-1"><span>Customer Selected Payment Method:</span><strong class="text-dark">{{ $selectedGatewayLabel }}</strong></div>
+                @if(!$isV2)
                 <div class="d-flex justify-content-between">
                     <span>OTP Verification Status:</span>
                     <strong class="{{ $isOtpVerified ? 'text-success' : 'text-warning-emphasis' }}">
                         {{ $isOtpVerified ? 'Verified' : 'Awaiting OTP Verification' }}
                     </strong>
                 </div>
+                @endif
             </div>
 
+            @if($isV2)
+                <div class="alert alert-info py-2 small mb-2 fw-semibold">
+                    Final Amount Status: {{ $booking->isStoreFinalized() ? 'Finalized by Store' : 'Awaiting Store Finalization' }}
+                </div>
+                @if($ctx['is_collection_assignee'] && !in_array(\App\Models\Booking::STATUS_DELIVERY_MAN_PICKED_UP, $completedStages, true))
+                    @php
+                        $v2ReadyForPickup = $v2TagsDone;
+                    @endphp
+                    <form method="POST" action="{{ route('delivery-person.bookings.mark-picked-up', $booking) }}" class="mt-3 pt-2 border-top">
+                        @csrf
+                        <button type="submit" id="btnConfirmPickupV2" class="btn btn-sm btn-success w-100 fw-bold py-2" @if(!$v2ReadyForPickup) disabled @endif>
+                            <i class="mdi mdi-check-circle me-1"></i>Confirm Pickup
+                        </button>
+                        <div id="v2PickupHelperText" class="small text-muted mt-1 @if($v2ReadyForPickup) d-none @endif">Attach at least 1 QR Tag before confirming pickup. Pickup Photos are optional.</div>
+                    </form>
+                @endif
+            @else
             @if($isOnlineMethod)
                 @if($isFinalized)
                     <div class="alert alert-success py-2 small mb-2 fw-semibold">
@@ -408,6 +480,7 @@
             @elseif(!$isFinalized && $isOtpVerified && !$isPaymentPaid)
                 <div class="mt-2 small text-warning-emphasis fw-semibold">Awaiting Customer Payment before Finalization.</div>
             @endif
+            @endif
 
             @if($ctx['is_collection_assignee'] && $isFinalized && $booking->booking_status === \App\Models\Booking::STATUS_DELIVERY_MAN_PICKED_UP && !in_array(\App\Models\Booking::STATUS_DELIVERY_MAN_PICKED_UP, $completedStages, true))
                 <form method="POST" action="{{ route('delivery-person.bookings.mark-picked-up', $booking) }}" class="mt-3 pt-2 border-top">
@@ -448,11 +521,12 @@
         }
     @endphp
 
-    @if($ctx['is_collection_assignee'] && $isPickedUpDone)
+    @if($ctx['is_collection_assignee'] && ($isPickedUpDone || $isV2))
         @php
-            $canModifyBookingTags = ($hStatus !== 'accepted' && ! $isStoreReceivedDone);
+            $canModifyBookingTags = ($hStatus !== 'accepted' && ! $isStoreReceivedDone && (! $isV2 || ! $isPickedUpDone));
         @endphp
-        @if(($booking->assignedStore ?? $booking->store) !== null && !empty($ctx['is_collection_assignee']) && $booking->booking_status !== 'cancelled')
+        @include('delivery-person-portal.bookings.partials.store-navigation', ['booking' => $booking])
+        @if(false && ($booking->assignedStore ?? $booking->store) !== null && !empty($ctx['is_collection_assignee']) && $booking->booking_status !== 'cancelled')
             <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
             <div class="dp-card p-3 p-md-4 mb-4" id="dpStoreNavCard">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -490,7 +564,21 @@
                 <div id="dpStoreNavStatus" class="small text-muted mt-2 d-none"></div>
             </div>
 
-            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+            <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">    @if($isV2)
+    (function () {
+        var container = document.getElementById('dpAssignedTagsContainer');
+        var btn = document.getElementById('btnConfirmPickupV2');
+        var helper = document.getElementById('v2PickupHelperText');
+        if (!container || !btn) return;
+        function syncPickupBtn() {
+            var hasTags = container.textContent.trim() !== '' && container.textContent.indexOf('No physical laundry tags attached') === -1;
+            btn.disabled = !hasTags;
+            if (helper) helper.classList.toggle('d-none', hasTags);
+        }
+        new MutationObserver(syncPickupBtn).observe(container, { childList: true, subtree: true });
+    })();
+    @endif
+</script>
             <script>
             document.addEventListener('DOMContentLoaded', async function () {
                 const locUrl = "{{ route('delivery-person.bookings.store-location', $booking) }}";
@@ -566,7 +654,21 @@
                     );
                 });
             });
-            </script>
+                @if($isV2)
+    (function () {
+        var container = document.getElementById('dpAssignedTagsContainer');
+        var btn = document.getElementById('btnConfirmPickupV2');
+        var helper = document.getElementById('v2PickupHelperText');
+        if (!container || !btn) return;
+        function syncPickupBtn() {
+            var hasTags = container.textContent.trim() !== '' && container.textContent.indexOf('No physical laundry tags attached') === -1;
+            btn.disabled = !hasTags;
+            if (helper) helper.classList.toggle('d-none', hasTags);
+        }
+        new MutationObserver(syncPickupBtn).observe(container, { childList: true, subtree: true });
+    })();
+    @endif
+</script>
         @endif
 
         @php
@@ -582,7 +684,7 @@
                     'completed',
                 ], true);
         @endphp
-        @if($hasPickedUp && $booking->booking_status !== \App\Models\Booking::STATUS_CANCELLED)
+        @if(($hasPickedUp || $isV2) && $booking->booking_status !== \App\Models\Booking::STATUS_CANCELLED)
             <!-- BOOKING PICKUP PHOTOS Section -->
             <div class="dp-card p-3 p-md-4 mb-4" id="dpPickupPhotosCard">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -818,7 +920,21 @@
 
                 loadGallery();
             });
-            </script>
+                @if($isV2)
+    (function () {
+        var container = document.getElementById('dpAssignedTagsContainer');
+        var btn = document.getElementById('btnConfirmPickupV2');
+        var helper = document.getElementById('v2PickupHelperText');
+        if (!container || !btn) return;
+        function syncPickupBtn() {
+            var hasTags = container.textContent.trim() !== '' && container.textContent.indexOf('No physical laundry tags attached') === -1;
+            btn.disabled = !hasTags;
+            if (helper) helper.classList.toggle('d-none', hasTags);
+        }
+        new MutationObserver(syncPickupBtn).observe(container, { childList: true, subtree: true });
+    })();
+    @endif
+</script>
         @endif
 
         <!-- LAUNDRY TAGS Section (Customer-to-Store Physical Packaging Tags) -->
@@ -848,8 +964,9 @@
             </div>
         </div>
 
+        @if(!$isV2 || $isPickedUpDone)
         <!-- Store Handover Section (Appears ONLY after Delivery Person Picked Up Done) -->
-        <div class="col-12" id="dpStoreHandoverSection">
+        <div class="col-12 order-3" id="dpStoreHandoverSection">
             <div class="dp-card p-3 p-md-4" style="border-color: #BFDBFE; background-color: #FFFFFF;">
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                     <div class="d-flex align-items-center gap-2">
@@ -970,6 +1087,7 @@
                 @endif
             </div>
         </div>
+        @endif
     @endif
 </div>
 @endsection
@@ -986,7 +1104,7 @@
     }, 5000);
     @endif
 
-    @if($ctx['is_collection_assignee'] && $isPickedUpDone)
+    @if($ctx['is_collection_assignee'] && ($isPickedUpDone || $isV2))
     $(document).on('click', '#btnRequestStoreAcceptance', function () {
         const $btn = $(this);
         if ($btn.prop('disabled')) return;
@@ -1046,6 +1164,20 @@
             }
         });
     });
+    @endif
+    @if($isV2)
+    (function () {
+        var container = document.getElementById('dpAssignedTagsContainer');
+        var btn = document.getElementById('btnConfirmPickupV2');
+        var helper = document.getElementById('v2PickupHelperText');
+        if (!container || !btn) return;
+        function syncPickupBtn() {
+            var hasTags = container.textContent.trim() !== '' && container.textContent.indexOf('No physical laundry tags attached') === -1;
+            btn.disabled = !hasTags;
+            if (helper) helper.classList.toggle('d-none', hasTags);
+        }
+        new MutationObserver(syncPickupBtn).observe(container, { childList: true, subtree: true });
+    })();
     @endif
 </script>
 @include('partials.laundry-tag-scanner-modal')

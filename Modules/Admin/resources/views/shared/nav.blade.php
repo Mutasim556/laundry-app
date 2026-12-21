@@ -828,6 +828,13 @@
                             <span class="hide-menu">Booking OTP Settings</span>
                         </a>
                     </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.settings.dp-navigation*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.settings.dp-navigation') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.settings.dp-navigation*') ? 'active' : '' }}">
+                            <i data-feather="navigation" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">DP Navigation Settings</span>
+                        </a>
+                    </li>
                     <li class="sidebar-item {{ request()->routeIs('admin.payment-gateways.*') ? 'active' : '' }}">
                         <a href="{{ route('admin.payment-gateways.index') }}"
                             class="sidebar-link {{ request()->routeIs('admin.payment-gateways.*') ? 'active' : '' }}">

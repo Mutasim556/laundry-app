@@ -116,7 +116,7 @@ class DeliveryPersonTagController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => $msg,
-                'tags_html' => view('delivery-person-portal.bookings.partials.assigned-tags-list', ['booking' => $booking])->render(),
+                'tags_html' => view('delivery-person-portal.bookings.partials.assigned-tags-list', ['booking' => $booking, 'canEditTags' => true])->render(),
                 'tag_count' => $booking->activeTagAssignments->count(),
             ]);
         }
@@ -152,7 +152,7 @@ class DeliveryPersonTagController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => $msg,
-                'tags_html' => view('delivery-person-portal.bookings.partials.assigned-tags-list', ['booking' => $booking])->render(),
+                'tags_html' => view('delivery-person-portal.bookings.partials.assigned-tags-list', ['booking' => $booking, 'canEditTags' => true])->render(),
                 'tag_count' => $booking->activeTagAssignments->count(),
             ]);
         }

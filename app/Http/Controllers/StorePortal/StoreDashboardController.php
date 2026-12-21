@@ -978,6 +978,148 @@ class StoreDashboardController extends Controller
             : back()->with('success', $msg);
     }
 
+    public function editBooking(Booking $booking): View
+    {
+        $storeUser = $this->storeUser();
+        abort_unless((int) $booking->assigned_store_id === (int) $storeUser->store_id, 403);
+        abort_if($booking->isStoreFinalized(), 403, 'Finalized bookings cannot be edited.');
+
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $editorService = app(\App\Services\BookingOperationalEditorService::class);
+
+        $booking->syncOperationalItemsFromSnapshotIfEmpty($currencyService);
+        $booking->load(['operationalItems.service', 'operationalItems.category', 'operationalItems.item', 'assignedStore']);
+
+        $categories = \Modules\Admin\Models\ItemCategory::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->with(['services' => fn ($q) => $q->where('is_active', true)->with(['unit', 'item'])->orderBy('name')])
+            ->get();
+
+        $categoriesServicesMap = $categories->mapWithKeys(function (\Modules\Admin\Models\ItemCategory $category) use ($booking, $editorService) {
+            return [$category->id => $editorService->formatCategoryServices($booking, $category, $category->services)];
+        });
+
+        $categoryGroups = $editorService->buildCategoryGroups($booking, $categories, $categoriesServicesMap, null);
+        $pricingSummary = $booking->getOperationalPricingSummary($currencyService, false);
+
+        return view('delivery-person-portal.bookings.edit', [
+            'booking' => $booking,
+            'categories' => $categories,
+            'categoriesServicesMap' => $categoriesServicesMap,
+            'categoryGroups' => $categoryGroups,
+            'pricingSummary' => $pricingSummary,
+            'currencyService' => $currencyService,
+            'portalLayout' => 'store-portal.layouts.app',
+            'portalRoutePrefix' => 'store.bookings',
+        ]);
+    }
+
+    public function updateBooking(Request $request, Booking $booking): RedirectResponse
+    {
+        $storeUser = $this->storeUser();
+        abort_unless((int) $booking->assigned_store_id === (int) $storeUser->store_id, 403);
+        abort_if($booking->isStoreFinalized(), 403, 'Finalized bookings cannot be edited.');
+
+        $validated = $request->validate([
+            'items' => ['nullable', 'array'],
+            'items.*.id' => ['required', 'integer', 'exists:booking_operational_items,id'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:0', 'max:500'],
+            'items.*.weight_kg' => ['nullable', 'numeric', 'min:0', 'max:500'],
+            'items.*.item_notes' => ['nullable', 'string', 'max:500'],
+            'new_items' => ['nullable', 'array'],
+            'new_items.*.service_id' => ['required', 'integer', 'exists:services,id'],
+            'new_items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'new_items.*.weight_kg' => ['nullable', 'numeric', 'min:0.01', 'max:500'],
+            'new_items.*.item_notes' => ['nullable', 'string', 'max:500'],
+            'deleted_item_ids' => ['nullable', 'array'],
+            'deleted_item_ids.*' => ['integer'],
+            'added_category_ids' => ['nullable', 'array'],
+            'added_category_ids.*' => ['integer'],
+            'removed_categories' => ['nullable', 'array'],
+            'removed_categories.*.category_id' => ['required', 'integer'],
+            'removed_categories.*.reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        app(\App\Services\BookingOperationalEditorService::class)->saveDeliveryPersonBookingEdit(
+            $booking,
+            null,
+            $validated
+        );
+
+        return redirect()->route('store.bookings.show', $booking)->with('success', 'Laundry items updated.');
+    }
+
+    public function addBookingCategory(Request $request, Booking $booking): JsonResponse
+    {
+        $storeUser = $this->storeUser();
+        abort_unless((int) $booking->assigned_store_id === (int) $storeUser->store_id, 403);
+        abort_if($booking->isStoreFinalized(), 403, 'Finalized bookings cannot be edited.');
+
+        $validated = $request->validate([
+            'category_id' => ['required_without:item_category_id', 'integer', 'exists:item_categories,id'],
+            'item_category_id' => ['required_without:category_id', 'integer', 'exists:item_categories,id'],
+        ]);
+
+        $categoryId = (int) ($validated['category_id'] ?? $validated['item_category_id']);
+        $category = \Modules\Admin\Models\ItemCategory::findOrFail($categoryId);
+        $currencyService = app(\App\Services\CurrencyService::class);
+        $editorService = app(\App\Services\BookingOperationalEditorService::class);
+
+        $booking->operationalCategories()->firstOrCreate(
+            ['item_category_id' => $category->id],
+            ['category_name' => $category->name]
+        );
+
+        $services = $category->services()->where('is_active', true)->with(['unit', 'item'])->orderBy('name')->get();
+
+        return response()->json([
+            'status' => 'ok',
+            'category_id' => $category->id,
+            'category_name' => $category->name,
+            'services' => $editorService->formatCategoryServices($booking, $category, $services),
+        ]);
+    }
+
+    public function removeBookingCategory(Booking $booking, \Modules\Admin\Models\ItemCategory $category): JsonResponse
+    {
+        $storeUser = $this->storeUser();
+        abort_unless((int) $booking->assigned_store_id === (int) $storeUser->store_id, 403);
+        abort_if($booking->isStoreFinalized(), 403, 'Finalized bookings cannot be edited.');
+
+        $booking->operationalCategories()->where('item_category_id', $category->id)->delete();
+        $booking->operationalItems()->where('item_category_id', $category->id)->delete();
+
+        return response()->json(['status' => 'ok']);
+    }
+
+    public function saveBookingDraft(Request $request, Booking $booking): JsonResponse
+    {
+        $storeUser = $this->storeUser();
+        $result = app(\App\Services\StoreBookingFinalizationService::class)->saveDraft($booking, $storeUser);
+
+        return response()->json([
+            'status' => 'ok',
+            'message' => 'Draft saved successfully.',
+            'pricing' => $result['pricing'],
+            'payment_state' => $result['payment_state'],
+        ]);
+    }
+
+    public function finalizeBooking(Request $request, Booking $booking): JsonResponse
+    {
+        $storeUser = $this->storeUser();
+        $result = app(\App\Services\StoreBookingFinalizationService::class)->finalize($booking, $storeUser);
+
+        return response()->json([
+            'status' => 'ok',
+            'message' => 'Booking Finalized Successfully. Customer payment email queued.',
+            'final_amount_minor' => $result['booking']->final_amount_minor,
+            'outstanding_minor' => $result['payment_state']['outstanding_minor'] ?? 0,
+            'notification_status' => $result['notification_log']->status ?? 'pending',
+        ]);
+    }
+
     public function markStoreComplete(Request $request, Booking $booking): RedirectResponse|JsonResponse
     {
         $storeUser = $this->storeUser();

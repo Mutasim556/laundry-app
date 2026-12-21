@@ -4,7 +4,7 @@
     </IfModule>
 
     RewriteEngine On
-    # RewriteBase /laundry-app/
+    RewriteBase /laundry-app/
     ErrorDocument 404 /index.php
     ErrorDocument 403 /index.php
 

@@ -514,10 +514,17 @@
                                 <span style="color: #64748B;">Confirmed Paid</span>
                                 <span id="custConfirmedPaid" class="fw-semibold text-success text-nowrap">{{ $currencyService->formatMinor((int) ($custPaymentState['confirmed_paid_minor'] ?? 0), $booking->currency) }}</span>
                             </div>
-                            <div class="d-flex justify-content-between align-items-center py-1">
-                                <span style="color: #64748B;">Outstanding Balance</span>
-                                <span id="custOutstandingAmount" class="fw-bold text-nowrap" style="color: #171717;">{{ $currencyService->formatMinor((int) ($custPaymentState['outstanding_minor'] ?? 0), $booking->currency) }}</span>
-                            </div>
+                            @if($booking->isStoreFinalizationWorkflow() && !$booking->isStoreFinalized())
+                                <div class="d-flex justify-content-between align-items-center py-1">
+                                    <span style="color: #64748B;">Outstanding Balance</span>
+                                    <span id="custOutstandingAmount" class="fw-semibold text-warning-emphasis text-nowrap">Final Amount Pending Store Confirmation</span>
+                                </div>
+                            @else
+                                <div class="d-flex justify-content-between align-items-center py-1">
+                                    <span style="color: #64748B;">Outstanding Balance</span>
+                                    <span id="custOutstandingAmount" class="fw-bold text-nowrap" style="color: #171717;">{{ $currencyService->formatMinor((int) ($custPaymentState['outstanding_minor'] ?? 0), $booking->currency) }}</span>
+                                </div>
+                            @endif
                             @if($booking->stripe_payment_intent_id || $booking->paypal_order_id)
                                 <div class="p-2 rounded-3" style="background-color: #F8FAFC; border: 1px solid #E2E8F0;">
                                     <div class="order-kv-label">Gateway Reference</div>
@@ -527,12 +534,16 @@
                         </div>
 
                         <div id="custPaymentActionArea" class="mt-3 pt-2 border-top">
-                            @if($custPaymentState['is_payment_satisfied'])
+                            @if($custPaymentState['is_payment_satisfied'] && (!$booking->isStoreFinalizationWorkflow() || $booking->isStoreFinalized()))
                                 <div class="p-2 px-3 rounded-3 small fw-bold text-center" style="background-color: #D1FAE5; border: 1px solid #86EFAC; color: #047857;">
-                                    Payment Completed &#10003;
+                                    Payment Complete — No Remaining Balance.
                                 </div>
                             @elseif($isOnlineGateway && !$isCancelledOrder)
-                                @if(!$isOtpVerifiedOrder)
+                                @if($booking->isStoreFinalizationWorkflow() && !$booking->isStoreFinalized())
+                                    <div class="p-2 px-3 rounded-3 small fw-semibold" style="background-color: #FFF8E5; border: 1px solid #FDE68A; color: #92400E;">
+                                        Your laundry is being reviewed by the Store. Final payment will be available after the Store confirms your booking amount.
+                                    </div>
+                                @elseif(!$booking->isStoreFinalizationWorkflow() && !$isOtpVerifiedOrder)
                                     <div class="p-2 px-3 rounded-3 small fw-semibold" style="background-color: #FFF8E5; border: 1px solid #FDE68A; color: #92400E;">
                                         Online payment will be available after OTP verification.
                                     </div>
@@ -541,6 +552,11 @@
                                         Awaiting Final Amount.
                                     </div>
                                 @elseif((int) ($custPaymentState['outstanding_minor'] ?? 0) > 0)
+                                    @if($booking->isStoreFinalizationWorkflow())
+                                        <div class="p-2 px-3 rounded-3 small fw-semibold mb-2" style="background-color: #EFF6FF; border: 1px solid #BFDBFE; color: #1E40AF;">
+                                            Your final booking amount has been confirmed. Please pay your remaining balance before final delivery can be assigned.
+                                        </div>
+                                    @endif
                                     @php
                                         $formattedOutstanding = $currencyService->formatMinor((int) ($custPaymentState['outstanding_minor'] ?? 0), $booking->currency);
                                     @endphp

@@ -47,6 +47,80 @@ class DeliveryPersonBookingController extends Controller
         return $ctx;
     }
 
+    public function navigationRoute(Request $request, Booking $booking): JsonResponse
+    {
+        $navMode = (string) (\Modules\Admin\Models\Setting::where('key', 'delivery_person_navigation_mode')->value('value') ?? 'external');
+        if ($navMode === 'disabled') {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Navigation is currently disabled by Admin.',
+            ], 403);
+        }
+
+        $person = Auth::guard('delivery_person')->user();
+        $isAssigned = $booking->deliveryAssignments()
+            ->where('delivery_person_id', $person->id)
+            ->whereNotIn('status', ['cancelled', 'declined'])
+            ->exists();
+        abort_unless($isAssigned, 403, 'You are not assigned to this booking.');
+
+        $store = $booking->assignedStore;
+        if (! $store || $store->latitude === null || $store->longitude === null) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Store coordinates are not configured for in-app routing.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'origin_lat' => ['required', 'numeric', 'between:-90,90'],
+            'origin_lng' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+
+        $baseUrl = rtrim((string) config('services.osrm.url', 'https://router.project-osrm.org'), '/');
+        $url = "{$baseUrl}/route/v1/driving/{$validated['origin_lng']},{$validated['origin_lat']};{$store->longitude},{$store->latitude}";
+
+        try {
+            $http = \Illuminate\Support\Facades\Http::timeout(12);
+            if (app()->environment('local')) {
+                $http = $http->withoutVerifying();
+            }
+            $response = $http->get($url, [
+                'overview' => 'full',
+                'geometries' => 'geojson',
+                'steps' => 'true',
+            ]);
+
+            if (! $response->successful()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Routing provider returned an error.',
+                ], 502);
+            }
+
+            $data = $response->json();
+            $route = $data['routes'][0] ?? null;
+            if (! $route) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'No driving route found between your location and the Store.',
+                ], 422);
+            }
+
+            return response()->json([
+                'status' => 'ok',
+                'distance_meters' => (float) ($route['distance'] ?? 0),
+                'duration_seconds' => (float) ($route['duration'] ?? 0),
+                'geometry' => $route['geometry'] ?? null,
+            ]);
+        } catch (\Throwable) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Unable to reach routing service right now.',
+            ], 502);
+        }
+    }
+
     public function show(Request $request, Booking $booking): View
     {
         $person = $this->person();
@@ -776,20 +850,22 @@ class DeliveryPersonBookingController extends Controller
             return response()->json(['success' => false, 'message' => 'Cannot upload photos for a cancelled booking.'], 422);
         }
 
-        $hasPickedUp = $booking->collection_picked_up_at !== null
-            || in_array((string) $booking->booking_status, [
-                'picked_up',
-                'delivery_man_picked_up',
-                'store_received',
-                'store_processing',
-                'store_complete',
-                'ready_for_delivery',
-                'out_for_delivery',
-                'completed',
-            ], true);
+        if (! $booking->isStoreFinalizationWorkflow()) {
+            $hasPickedUp = $booking->collection_picked_up_at !== null
+                || in_array((string) $booking->booking_status, [
+                    'picked_up',
+                    'delivery_man_picked_up',
+                    'store_received',
+                    'store_processing',
+                    'store_complete',
+                    'ready_for_delivery',
+                    'out_for_delivery',
+                    'completed',
+                ], true);
 
-        if (! $hasPickedUp) {
-            return response()->json(['success' => false, 'message' => 'Pickup Done must be marked before uploading pickup photos.'], 422);
+            if (! $hasPickedUp) {
+                return response()->json(['success' => false, 'message' => 'Pickup Done must be marked before uploading pickup photos.'], 422);
+            }
         }
 
         $existingCount = $booking->pickupPhotos()->count();

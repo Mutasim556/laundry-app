@@ -2617,6 +2617,7 @@ class BookingAddressController extends Controller
                 'payment_gateway' => $methodKey,
                 'payment_status' => $paymentStatus,
                 'booking_status' => $needsOnlineInitial ? 'pending_initial_payment' : Booking::STATUS_CONFIRMED,
+                'workflow_version' => Booking::WORKFLOW_VERSION_STORE_FINALIZATION,
                 'is_locked' => $needsOnlineInitial ? false : true,
                 'currency' => $currency,
                 'estimated_amount_minor' => $estimatedTotalMinor,

@@ -653,7 +653,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
 
-            const intentRes = await fetch(`/booking/${orderData.booking_id}/stripe/initial-intent`, {
+            const intentRes = await fetch(`{{ url('/booking') }}/${orderData.booking_id}/stripe/initial-intent`, {
                 method: 'POST',
                 headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                 body: JSON.stringify({})
@@ -709,7 +709,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     throw new Error(result.error.message);
                 }
 
-                const confirmRes = await fetch(`/booking/${activeBookingId}/stripe/initial-confirm`, {
+                const confirmRes = await fetch(`{{ url('/booking') }}/${activeBookingId}/stripe/initial-confirm`, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
                     body: JSON.stringify({ payment_intent_id: result.paymentIntent.id })

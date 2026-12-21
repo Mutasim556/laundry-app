@@ -806,6 +806,10 @@ class CollectionPaymentService
                 throw new RuntimeException('Cancelled bookings cannot be finalized.');
             }
 
+            if ($locked->isStoreFinalizationWorkflow()) {
+                throw new RuntimeException('Financial finalization is handled by the Store after handover acceptance.');
+            }
+
             if ($this->isFinalizationOtpRequired() && $locked->collection_otp_verified_at === null) {
                 throw new RuntimeException('Collection OTP must be verified before finalizing this booking.');
             }
@@ -875,16 +879,26 @@ class CollectionPaymentService
             }
 
             $completedStages = $locked->getCompletedOperationalStatuses();
-            if (! in_array(Booking::STATUS_FINALIZED, $completedStages, true)) {
-                throw new RuntimeException('Complete the Finalized stage before marking Delivery Man Picked Up done.');
-            }
-
             if (in_array(Booking::STATUS_DELIVERY_MAN_PICKED_UP, $completedStages, true)) {
                 throw new RuntimeException('Delivery Man Picked Up is already marked done.');
             }
 
-            if ($locked->booking_status !== Booking::STATUS_DELIVERY_MAN_PICKED_UP) {
-                throw new RuntimeException('Booking is not currently at the Delivery Man Picked Up stage.');
+            if ($locked->isStoreFinalizationWorkflow()) {
+                $assignment = $locked->currentCollectionAssignment()->lockForUpdate()->first();
+                if (! $assignment || (int) $assignment->delivery_person_id !== (int) $person->id) {
+                    throw new RuntimeException('Only the assigned Collection Delivery Person can confirm pickup.');
+                }
+                if (! $locked->activeTagAssignments()->exists()) {
+                    throw new RuntimeException('Attach at least one QR Laundry Tag before confirming pickup.');
+                }
+            } else {
+                if (! in_array(Booking::STATUS_FINALIZED, $completedStages, true)) {
+                    throw new RuntimeException('Complete the Finalized stage before marking Delivery Man Picked Up done.');
+                }
+
+                if ($locked->booking_status !== Booking::STATUS_DELIVERY_MAN_PICKED_UP) {
+                    throw new RuntimeException('Booking is not currently at the Delivery Man Picked Up stage.');
+                }
             }
 
             $now = now();
