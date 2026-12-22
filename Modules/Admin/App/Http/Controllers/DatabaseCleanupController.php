@@ -11,6 +11,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Modules\Admin\App\Models\DatabaseCleanupLog;
 use Modules\Admin\App\Services\DatabaseCleanupService;
+use Modules\Admin\App\Services\TestBookingResetService;
 
 class DatabaseCleanupController extends Controller
 {
@@ -99,6 +100,54 @@ class DatabaseCleanupController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => collect($e->errors())->flatten()->first() ?: 'Cleanup validation failed.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+    }
+
+    public function completeResetPreview(Request $request, TestBookingResetService $resetService): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'data' => $resetService->buildPreview(
+                $request->boolean('clear_qr_history', true),
+                $request->boolean('reset_tag_allocations', true)
+            ),
+        ]);
+    }
+
+    public function completeResetExecute(Request $request, TestBookingResetService $resetService): JsonResponse
+    {
+        $validated = $request->validate([
+            'preview_id' => ['required', 'string', 'max:80'],
+            'confirmation_phrase' => ['required', 'string', 'max:80'],
+            'idempotency_key' => ['required', 'string', 'max:80'],
+            'clear_qr_history' => ['nullable', 'boolean'],
+            'reset_tag_allocations' => ['nullable', 'boolean'],
+        ]);
+
+        /** @var \Modules\Admin\Models\Admin $admin */
+        $admin = Auth::guard('admin')->user();
+
+        try {
+            $result = $resetService->execute(
+                $validated['preview_id'],
+                $validated['confirmation_phrase'],
+                $validated['idempotency_key'],
+                $admin,
+                (bool) ($validated['clear_qr_history'] ?? true),
+                (bool) ($validated['reset_tag_allocations'] ?? true)
+            );
+
+            return response()->json([
+                'success' => true,
+                'message' => "Complete Test Booking Reset finished: {$result['bookings_removed']} booking(s) and {$result['total_deleted_rows']} total rows removed.",
+                'result' => $result,
+            ]);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first() ?: 'Complete reset validation failed.',
                 'errors' => $e->errors(),
             ], 422);
         }

@@ -710,6 +710,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('/execute', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'execute'])
                 ->middleware(['permission:manage-database-cleanup,admin', 'throttle:5,1'])
                 ->name('execute');
+            Route::post('/complete-reset/preview', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'completeResetPreview'])
+                ->middleware('permission:manage-database-cleanup,admin')
+                ->name('complete-reset.preview');
+            Route::post('/complete-reset/execute', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'completeResetExecute'])
+                ->middleware(['permission:manage-database-cleanup,admin', 'throttle:5,1'])
+                ->name('complete-reset.execute');
         });
 
         // Laundry Tag Management (QR Tag Generation, Printing, Allocation & Audit History)
