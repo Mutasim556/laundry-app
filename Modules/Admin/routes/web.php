@@ -25,6 +25,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // Admin Profile Routes
         Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
+        Route::get('profile/avatar/{admin}', [ProfileController::class, 'avatar'])->name('profile.avatar');
         Route::patch('profile', [ProfileController::class, 'update'])->name('profile.update');
         Route::put('profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
 

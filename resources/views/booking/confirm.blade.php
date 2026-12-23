@@ -705,14 +705,19 @@ document.addEventListener('DOMContentLoaded', function () {
                     },
                     redirect: 'if_required',
                 });
+                let confirmedPiId = result.paymentIntent?.id;
                 if (result.error) {
-                    throw new Error(result.error.message);
+                    if (result.error.code === 'payment_intent_unexpected_state' && result.error.payment_intent?.status === 'succeeded') {
+                        confirmedPiId = result.error.payment_intent.id;
+                    } else {
+                        throw new Error(result.error.message);
+                    }
                 }
 
                 const confirmRes = await fetch(`{{ url('/booking') }}/${activeBookingId}/stripe/initial-confirm`, {
                     method: 'POST',
                     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
-                    body: JSON.stringify({ payment_intent_id: result.paymentIntent.id })
+                    body: JSON.stringify({ payment_intent_id: confirmedPiId })
                 });
                 const confirmData = await confirmRes.json();
                 if (!confirmRes.ok || !confirmData.success) {

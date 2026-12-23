@@ -24,6 +24,17 @@ class ProfileController extends Controller
         return view('admin::profile.edit', compact('admin'));
     }
 
+    public function avatar(\Modules\Admin\Models\Admin $admin): \Symfony\Component\HttpFoundation\BinaryFileResponse
+    {
+        if ($admin->avatar && Storage::disk('public')->exists($admin->avatar)) {
+            return response()->file(Storage::disk('public')->path($admin->avatar), [
+                'Cache-Control' => 'private, max-age=3600',
+            ]);
+        }
+
+        return response()->file(public_path('admin/assets/images/users/1.jpg'));
+    }
+
     /**
      * Update admin profile info & avatar photo.
      */

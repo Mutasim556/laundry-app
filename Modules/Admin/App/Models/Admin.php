@@ -25,7 +25,10 @@ class Admin extends Authenticatable
     public function getAvatarUrlAttribute(): string
     {
         if ($this->avatar && \Illuminate\Support\Facades\Storage::disk('public')->exists($this->avatar)) {
-            return asset('storage/' . $this->avatar);
+            return route('admin.profile.avatar', [
+                'admin' => $this->id,
+                'v' => optional($this->updated_at)->timestamp ?? 1,
+            ]);
         }
 
         return asset('admin/assets/images/users/1.jpg');
