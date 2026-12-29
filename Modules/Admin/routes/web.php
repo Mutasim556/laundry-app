@@ -25,6 +25,7 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
         // Admin Profile Routes
         Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
+        Route::get('profile/avatar/{admin}', [ProfileController::class, 'avatar'])->name('profile.avatar');
         Route::patch('profile', [ProfileController::class, 'update'])->name('profile.update');
         Route::put('profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
 
@@ -277,6 +278,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::match(['put', 'patch'], '{store}', [\Modules\Admin\Http\Controllers\StoreController::class, 'update'])->middleware('permission:edit-stores,admin')->name('update');
             Route::patch('{store}/toggle-orders', [\Modules\Admin\Http\Controllers\StoreController::class, 'toggleAcceptingOrders'])->middleware('permission:edit-stores,admin')->name('toggle-orders');
             Route::patch('{store}/toggle-status', [\Modules\Admin\Http\Controllers\StoreController::class, 'toggleStatus'])->middleware('permission:edit-stores,admin')->name('toggle-status');
+            Route::get('{store}/service-prices', [\Modules\Admin\Http\Controllers\StoreController::class, 'servicePrices'])->middleware('permission:edit-stores,admin')->name('service-prices.index');
+            Route::put('{store}/service-prices', [\Modules\Admin\Http\Controllers\StoreController::class, 'updateServicePrices'])->middleware('permission:edit-stores,admin')->name('service-prices.update');
             Route::delete('{store}', [\Modules\Admin\Http\Controllers\StoreController::class, 'destroy'])->middleware('permission:delete-stores,admin')->name('destroy');
 
             // Store Portal Users Management
@@ -710,6 +713,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('/execute', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'execute'])
                 ->middleware(['permission:manage-database-cleanup,admin', 'throttle:5,1'])
                 ->name('execute');
+            Route::post('/complete-reset/preview', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'completeResetPreview'])
+                ->middleware('permission:manage-database-cleanup,admin')
+                ->name('complete-reset.preview');
+            Route::post('/complete-reset/execute', [\Modules\Admin\App\Http\Controllers\DatabaseCleanupController::class, 'completeResetExecute'])
+                ->middleware(['permission:manage-database-cleanup,admin', 'throttle:5,1'])
+                ->name('complete-reset.execute');
         });
 
         // Laundry Tag Management (QR Tag Generation, Printing, Allocation & Audit History)

@@ -177,12 +177,35 @@
     $spTotalMinor = (int) ($paymentState['total_minor'] ?? $pricingSummary['final_total_minor'] ?? $pricingSummary['calculated_total_minor'] ?? 0);
 @endphp
 <div class="sp-card p-3 p-md-4 mb-3" style="background: #FFF7E2; border-color: #F5BE48;">
+    @php
+        $spStoreOverrides = $booking->assigned_store_id
+            ? \App\Models\StoreServicePrice::where('store_id', $booking->assigned_store_id)->get()->keyBy('service_id')
+            : collect();
+        $spCommissionRate = $booking->assignedStore?->commission_rate;
+        $spHasCommission = $spCommissionRate !== null && $spCommissionRate !== '';
+        $spNetRatio = $spHasCommission ? max(0.0, 1 - ((float) $spCommissionRate / 100)) : null;
+
+        $spStoreNetTotalMinor = 0;
+        if ($spPricingComplete) {
+            foreach ($categoryGroups as $grp) {
+                foreach ($grp['items'] as $ln) {
+                    $override = $spStoreOverrides->get($ln->service_id);
+                    $qtyOrWeight = $ln->pricing_mode === 'weight' ? (float) $ln->weight_kg : (float) $ln->quantity;
+                    if ($override && $override->pricing_method === 'fixed' && $override->fixed_payout_minor !== null) {
+                        $spStoreNetTotalMinor += (int) round(((int) $override->fixed_payout_minor) * $qtyOrWeight);
+                    } elseif ($spNetRatio !== null) {
+                        $spStoreNetTotalMinor += (int) round(((int) $ln->computeLineTotalMinor()) * $spNetRatio);
+                    }
+                }
+            }
+        }
+    @endphp
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h6 class="fw-bold mb-0" style="color: #946200;"><i class="mdi mdi-basket me-1"></i>Services &amp; Items</h6>
         <div class="d-flex align-items-center gap-2">
             @if($spPricingComplete)
-                <span class="fw-bold small" style="color: #171717;">
-                    Final Amount: {{ $currencyService->formatMinor($spTotalMinor, $booking->currency) }}
+                <span class="fw-bold small" style="color: #166534;">
+                    Store Earnings: {{ $currencyService->formatMinor($spStoreNetTotalMinor, $booking->currency) }}
                 </span>
                 <span class="badge rounded-pill px-3 py-1" style="background: #DCFCE7; color: #166534;">Finalized</span>
             @else
@@ -198,8 +221,8 @@
                     <th>Service / Item</th>
                     <th class="text-end">Qty / Weight</th>
                     @if($spPricingComplete)
-                        <th class="text-end">Unit Price</th>
-                        <th class="text-end">Line Total</th>
+                        <th class="text-end">Store Net Rate</th>
+                        <th class="text-end">Store Net Earnings</th>
                     @endif
                 </tr>
             </thead>
@@ -211,6 +234,20 @@
                         </td>
                     </tr>
                     @foreach($group['items'] as $line)
+                        @php
+                            $lineOverride = $spStoreOverrides->get($line->service_id);
+                            $lineQtyOrWeight = $line->pricing_mode === 'weight' ? (float) $line->weight_kg : (float) $line->quantity;
+                            $lineNetUnitMinor = null;
+                            $lineNetTotalMinor = null;
+                            if ($lineOverride && $lineOverride->pricing_method === 'fixed' && $lineOverride->fixed_payout_minor !== null) {
+                                $lineNetUnitMinor = (int) $lineOverride->fixed_payout_minor;
+                                $lineNetTotalMinor = (int) round($lineNetUnitMinor * $lineQtyOrWeight);
+                            } elseif ($spNetRatio !== null) {
+                                $grossUnit = (int) ($line->actual_unit_price_minor ?? $line->catalog_unit_price_minor ?? 0);
+                                $lineNetUnitMinor = (int) round($grossUnit * $spNetRatio);
+                                $lineNetTotalMinor = (int) round(((int) $line->computeLineTotalMinor()) * $spNetRatio);
+                            }
+                        @endphp
                         <tr class="small">
                             <td class="px-3">
                                 <div class="fw-semibold" style="color: #171717;">{{ $line->service_name }}</div>
@@ -227,11 +264,19 @@
                             </td>
                             @if($spPricingComplete)
                                 <td class="text-end px-3">
-                                    {{ $currencyService->formatMinor((int) ($line->actual_unit_price_minor ?? $line->catalog_unit_price_minor ?? 0), $booking->currency) }}
-                                    @if($line->pricing_mode === 'weight') / kg @endif
+                                    @if($lineNetUnitMinor !== null)
+                                        {{ $currencyService->formatMinor($lineNetUnitMinor, $booking->currency) }}
+                                        @if($line->pricing_mode === 'weight') / kg @endif
+                                    @else
+                                        <span class="text-muted">Not configured</span>
+                                    @endif
                                 </td>
-                                <td class="text-end px-3 fw-bold">
-                                    {{ $currencyService->formatMinor((int) $line->computeLineTotalMinor(), $booking->currency) }}
+                                <td class="text-end px-3 fw-bold" style="color: #166534;">
+                                    @if($lineNetTotalMinor !== null)
+                                        {{ $currencyService->formatMinor($lineNetTotalMinor, $booking->currency) }}
+                                    @else
+                                        <span class="text-muted">—</span>
+                                    @endif
                                 </td>
                             @endif
                         </tr>
@@ -321,62 +366,36 @@
             <h6 class="fw-bold mb-3" style="color: #6D28D9;"><i class="mdi mdi-cash-multiple me-1"></i>Store Earnings Summary</h6>
 
             @if($isFinanciallyVisible && $storeEarning)
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Eligible Service Items</span>
-                    <strong style="color: #171717;">{{ $currencyService->formatMinor((int) $storeEarning->eligible_service_amount_minor, $storeEarning->currency) }}</strong>
-                </div>
-                @if((int) ($pricingSummary['discount_minor'] ?? 0) > 0)
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Applied Discount @if(!empty($booking->discount_snapshot['promotions'][0]['name']))({{ $booking->discount_snapshot['promotions'][0]['name'] }})@endif</span>
-                    <strong class="text-success">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</strong>
-                </div>
-                <div class="mb-2">
-                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Fresh Go Promotion — Store Earnings Unaffected</span>
-                </div>
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Final Customer Amount</span>
-                    <strong style="color: #171717;">{{ $currencyService->formatMinor($spTotalMinor, $booking->currency) }}</strong>
-                </div>
-                @endif
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Platform Commission ({{ number_format((float) $storeEarning->commission_rate, 2) }}%)</span>
-                    <strong class="text-danger">-{{ $currencyService->formatMinor((int) $storeEarning->commission_amount_minor, $storeEarning->currency) }}</strong>
-                </div>
-                <div class="p-3 rounded-3 mt-3" style="background: #FFF8E5; border: 1px solid #FFC629;">
+                <div class="p-3 rounded-3 mb-3" style="background: #FFF8E5; border: 1px solid #FFC629;">
                     <div class="d-flex justify-content-between align-items-center">
                         <span class="fw-bold" style="color: #171717;">Net Store Earnings</span>
-                        <span class="fs-5 fw-bold" style="color: #171717;">
-                            {{ $currencyService->formatMinor((int) $storeEarning->net_store_earnings_minor, $storeEarning->currency) }}
+                        <span class="fs-5 fw-bold" style="color: #166534;">
+                            {{ $currencyService->formatMinor($spStoreNetTotalMinor > 0 ? $spStoreNetTotalMinor : (int) $storeEarning->net_store_earnings_minor, $storeEarning->currency) }}
                         </span>
                     </div>
-                </div>
-                <div class="small mt-2" style="color: #475569; font-size: 0.75rem;">
-                    Finalized at {{ $storeEarning->finalized_at?->format('d M Y, H:i') }}. Platform service fees &amp; delivery charges are excluded.
-                </div>
-            @elseif($spPricingComplete)
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Eligible Service Items</span>
-                    <strong style="color: #171717;">{{ $currencyService->formatMinor((int) ($pricingSummary['items_subtotal_minor'] ?? 0), $booking->currency) }}</strong>
-                </div>
-                @if((int) ($pricingSummary['discount_minor'] ?? 0) > 0)
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Applied Discount @if(!empty($booking->discount_snapshot['promotions'][0]['name']))({{ $booking->discount_snapshot['promotions'][0]['name'] }})@endif</span>
-                    <strong class="text-success">-{{ $currencyService->formatMinor((int) $pricingSummary['discount_minor'], $booking->currency) }}</strong>
-                </div>
-                <div class="mb-2">
-                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill">Fresh Go Promotion — Store Earnings Unaffected</span>
-                </div>
-                @endif
-                <div class="d-flex justify-content-between small mb-2">
-                    <span style="color: #475569;">Final Booking Amount</span>
-                    <strong style="color: #171717;">{{ $currencyService->formatMinor($spTotalMinor, $booking->currency) }}</strong>
                 </div>
                 <div class="d-flex justify-content-between small mb-2">
                     <span style="color: #475569;">Payment Status</span>
                     <strong class="text-dark">{{ $booking->getFinancialPaymentStatusLabel() }}</strong>
                 </div>
-                <div class="p-2 px-3 rounded-3 bg-white border small mt-2" style="color: #64748B;">
-                    Store commission rate is not configured for this store; net store earnings are not calculated.
+                <div class="small mt-2" style="color: #475569; font-size: 0.75rem;">
+                    Finalized at {{ $storeEarning->finalized_at?->format('d M Y, H:i') }}. Customer discounts, platform service fees &amp; delivery charges are excluded.
+                </div>
+            @elseif($spPricingComplete)
+                <div class="p-3 rounded-3 mb-3" style="background: #FFF8E5; border: 1px solid #FFC629;">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="fw-bold" style="color: #171717;">Your Store Earnings</span>
+                        <span class="fs-5 fw-bold" style="color: #166534;">
+                            {{ $currencyService->formatMinor($spStoreNetTotalMinor, $booking->currency) }}
+                        </span>
+                    </div>
+                </div>
+                <div class="d-flex justify-content-between small mb-2">
+                    <span style="color: #475569;">Payment Status</span>
+                    <strong class="text-dark">{{ $booking->getFinancialPaymentStatusLabel() }}</strong>
+                </div>
+                <div class="small mt-2" style="color: #475569; font-size: 0.75rem;">
+                    Calculated from your configured Store payout rates. Customer discounts, platform service fees &amp; delivery charges are excluded.
                 </div>
             @else
                 <div class="p-3 rounded-3 bg-white border small" style="color: #475569;">

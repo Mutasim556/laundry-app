@@ -530,6 +530,108 @@ class StoreController extends Controller
     /**
      * Toggle active / inactive (suspended) status for a store without affecting historical records.
      */
+    public function servicePrices(Store $store): JsonResponse
+    {
+        $currencySvc = app(\App\Services\CurrencyService::class);
+        $currencyCode = $currencySvc->code();
+        $decimals = $currencySvc->decimals($currencyCode);
+        $commRate = $store->commission_rate !== null ? (float) $store->commission_rate : null;
+        $netRatio = $commRate !== null ? max(0.0, 1.0 - ($commRate / 100.0)) : null;
+
+        $overrides = \App\Models\StoreServicePrice::where('store_id', $store->id)
+            ->get()
+            ->keyBy('service_id');
+
+        $services = \Modules\Admin\Models\Service::query()
+            ->where('is_active', true)
+            ->with(['category', 'unit', 'item'])
+            ->orderBy('name')
+            ->get()
+            ->map(function ($svc) use ($overrides, $netRatio, $decimals, $currencyCode) {
+                $catalogMinor = (int) round(((float) $svc->price) * (10 ** $decimals));
+                $ov = $overrides->get($svc->id);
+                $method = $ov?->pricing_method ?? 'commission';
+                $fixedMinor = $ov?->fixed_payout_minor;
+                $effectiveMinor = ($method === 'fixed' && $fixedMinor !== null)
+                    ? (int) $fixedMinor
+                    : ($netRatio !== null ? (int) round($catalogMinor * $netRatio) : null);
+
+                return [
+                    'service_id' => $svc->id,
+                    'service_name' => $svc->name,
+                    'category_name' => $svc->category?->name ?? 'General',
+                    'unit_label' => $svc->unit?->short_name ?? $svc->unit?->name ?? 'unit',
+                    'catalog_price_dec' => number_format($catalogMinor / (10 ** $decimals), $decimals, '.', ''),
+                    'pricing_method' => $method,
+                    'fixed_payout_dec' => $fixedMinor !== null ? number_format($fixedMinor / (10 ** $decimals), $decimals, '.', '') : '',
+                    'effective_payout_dec' => $effectiveMinor !== null ? number_format($effectiveMinor / (10 ** $decimals), $decimals, '.', '') : null,
+                    'currency' => $currencyCode,
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'store' => [
+                'id' => $store->id,
+                'name' => $store->name,
+                'code' => $store->code ?? ('STR-' . $store->id),
+                'ownership_type' => $store->ownership_type ?? 'my_store',
+                'commission_rate' => $commRate,
+                'currency' => $currencyCode,
+            ],
+            'services' => $services,
+        ]);
+    }
+
+    public function updateServicePrices(Request $request, Store $store): JsonResponse
+    {
+        $validated = $request->validate([
+            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'prices' => ['required', 'array', 'min:1'],
+            'prices.*.service_id' => ['required', 'integer', 'exists:services,id'],
+            'prices.*.pricing_method' => ['required', 'string', 'in:commission,fixed'],
+            'prices.*.fixed_payout' => ['nullable', 'numeric', 'min:0', 'max:999999.99'],
+        ]);
+
+        $currencySvc = app(\App\Services\CurrencyService::class);
+        $currencyCode = $currencySvc->code();
+        $decimals = $currencySvc->decimals($currencyCode);
+        $adminId = auth('admin')->id();
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $store, $currencyCode, $decimals, $adminId) {
+            if (array_key_exists('commission_rate', $validated)) {
+                $rate = $validated['commission_rate'];
+                $store->forceFill([
+                    'commission_rate' => $rate !== null && $rate !== '' ? (float) $rate : null,
+                    'commission_type' => $rate !== null && $rate !== '' ? 'percentage' : $store->commission_type,
+                ])->save();
+            }
+
+            foreach ($validated['prices'] as $row) {
+                $method = $row['pricing_method'];
+                $fixedMinor = ($method === 'fixed' && $row['fixed_payout'] !== null && $row['fixed_payout'] !== '')
+                    ? (int) round(((float) $row['fixed_payout']) * (10 ** $decimals))
+                    : null;
+
+                \App\Models\StoreServicePrice::updateOrCreate(
+                    ['store_id' => $store->id, 'service_id' => (int) $row['service_id']],
+                    [
+                        'pricing_method' => $method,
+                        'fixed_payout_minor' => $fixedMinor,
+                        'currency' => $currencyCode,
+                        'updated_by_admin_id' => $adminId,
+                        'created_by_admin_id' => $adminId,
+                    ]
+                );
+            }
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Store service prices saved successfully.',
+        ]);
+    }
+
     public function toggleStatus(Store $store): JsonResponse
     {
         $store->status = $store->status === 'active' ? 'suspended' : 'active';

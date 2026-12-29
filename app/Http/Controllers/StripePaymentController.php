@@ -518,6 +518,8 @@ class StripePaymentController extends Controller
                 'stripe_payment_intent_id' => $paymentIntentId,
             ])->save();
 
+            session(['last_confirmed_booking_reference' => $booking->reference]);
+
             return redirect()->route('booking.success', $booking->reference);
         } catch (\Throwable $e) {
             Log::error('Stripe initial payment verification failed', [
@@ -652,6 +654,8 @@ class StripePaymentController extends Controller
                 'confirmed_at' => $booking->confirmed_at ?? now(),
                 'stripe_payment_intent_id' => $paymentIntentId,
             ])->save();
+
+            session(['last_confirmed_booking_reference' => $booking->reference]);
 
             return response()->json([
                 'success' => true,
