@@ -79,8 +79,30 @@ class StoreEarningsService
             }
 
             $commissionRate = max(0.0, min(100.0, (float) $lockedStore->commission_rate));
-            $commissionAmountMinor = (int) round($lockedEligibleMinor * ($commissionRate / 100));
-            $netStoreMinor = max(0, $lockedEligibleMinor - $commissionAmountMinor);
+            $storeOverrides = \App\Models\StoreServicePrice::where('store_id', $lockedStore->id)
+                ->get()
+                ->keyBy('service_id');
+
+            $serviceLines = \App\Models\BookingOperationalItem::where('booking_id', $locked->id)->get();
+            $hasOverrides = $storeOverrides->isNotEmpty() && $serviceLines->isNotEmpty();
+
+            if ($hasOverrides) {
+                $netStoreMinor = 0;
+                $netRatio = max(0.0, 1 - ($commissionRate / 100));
+                foreach ($serviceLines as $line) {
+                    $override = $storeOverrides->get($line->service_id);
+                    $qtyOrWeight = $line->pricing_mode === 'weight' ? (float) $line->weight_kg : (float) $line->quantity;
+                    if ($override && $override->pricing_method === 'fixed' && $override->fixed_payout_minor !== null) {
+                        $netStoreMinor += (int) round(((int) $override->fixed_payout_minor) * $qtyOrWeight);
+                    } else {
+                        $netStoreMinor += (int) round(((int) $line->computeLineTotalMinor()) * $netRatio);
+                    }
+                }
+                $commissionAmountMinor = max(0, $lockedEligibleMinor - $netStoreMinor);
+            } else {
+                $commissionAmountMinor = (int) round($lockedEligibleMinor * ($commissionRate / 100));
+                $netStoreMinor = max(0, $lockedEligibleMinor - $commissionAmountMinor);
+            }
 
             $snapshotPayload = [
                 'booking_id' => $locked->id,

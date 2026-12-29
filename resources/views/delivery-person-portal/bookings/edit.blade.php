@@ -1,5 +1,13 @@
 @extends($portalLayout ?? 'delivery-person-portal.layouts.app')
-@php $rp = $portalRoutePrefix ?? 'delivery-person.bookings'; @endphp
+@php
+    $rp = $portalRoutePrefix ?? 'delivery-person.bookings';
+    $isStoreEditor = $rp === 'store.bookings';
+    $storeCommRate = $booking->assignedStore?->commission_rate;
+    $storeNetRatio = $storeCommRate !== null ? max(0.0, 1.0 - ((float) $storeCommRate / 100.0)) : null;
+    $storeServiceOverrides = ($isStoreEditor && $booking->assigned_store_id)
+        ? \App\Models\StoreServicePrice::where('store_id', $booking->assigned_store_id)->get()->keyBy('service_id')
+        : collect();
+@endphp
 @section('title', 'Manage Booking ' . $booking->reference)
 @section('page_title', 'Manage Booking ' . $booking->reference)
 
@@ -65,8 +73,15 @@
             &larr; Back to Booking Details
         </a>
         <h4 class="fw-bold mb-0 text-dark">Manage Booking {{ $booking->reference }}</h4>
+        @php
+            $rawPhone = trim((string) ($booking->customer_phone ?? ''));
+            $prefixLen = str_starts_with($rawPhone, '+') ? 5 : 2;
+            $displayPhone = $rp === 'store.bookings' && strlen($rawPhone) > ($prefixLen + 3)
+                ? substr($rawPhone, 0, $prefixLen) . str_repeat('*', strlen($rawPhone) - $prefixLen - 3) . substr($rawPhone, -3)
+                : $rawPhone;
+        @endphp
         <div class="small text-muted">
-            Customer: {{ $booking->customer_name }} ({{ $booking->customer_phone }}) &bull; Version {{ (int) ($booking->version ?? 1) }}
+            Customer: {{ $booking->customer_name }} ({{ $displayPhone }}) &bull; Version {{ (int) ($booking->version ?? 1) }}
         </div>
     </div>
     <button type="button" class="btn btn-yellow-add px-3 py-2" data-bs-toggle="modal" data-bs-target="#dpAddCategoryModal">
@@ -179,7 +194,21 @@
                                                     data-disc-type="{{ $optEval['discount_type'] ?? '' }}"
                                                     data-disc-val="{{ $optEval['discount_value'] ?? 0 }}"
                                                     data-disc-scope="{{ $optEval['fixed_scope'] ?? 'per_line' }}">
-                                                {{ $svc['name'] }} ({{ $currencyCode }} {{ $svc['price_decimal'] }}/{{ $svc['unit_label'] }})
+                                                @if($isStoreEditor)
+                                                    @php
+                                                        $ovPrice = $storeServiceOverrides->get($svc['id']);
+                                                        $effNetMinor = ($ovPrice && $ovPrice->pricing_method === 'fixed' && $ovPrice->fixed_payout_minor !== null)
+                                                            ? (int) $ovPrice->fixed_payout_minor
+                                                            : ($storeNetRatio !== null ? (int) round(((int) $svc['price_minor']) * $storeNetRatio) : null);
+                                                    @endphp
+                                                    @if($effNetMinor !== null)
+                                                        {{ $svc['name'] }} — Store Gets: {{ $currencyCode }} {{ number_format($effNetMinor / (10 ** $decimals), $decimals, '.', '') }}/{{ $svc['unit_label'] }}
+                                                    @else
+                                                        {{ $svc['name'] }} (Commission Not Configured)
+                                                    @endif
+                                                @else
+                                                    {{ $svc['name'] }} ({{ $currencyCode }} {{ $svc['price_decimal'] }}/{{ $svc['unit_label'] }})
+                                                @endif
                                             </option>
                                         @endforeach
                                     </select>
@@ -198,8 +227,8 @@
                                     <th>Actual Service / Item</th>
                                     <th style="width: 110px;">Qty / Weight</th>
                                     <th>Unit</th>
-                                    <th style="width: 110px;">Unit Price</th>
-                                    <th class="text-end">Line Total</th>
+                                    <th style="width: 110px;">{{ $isStoreEditor ? 'Store Net Rate' : 'Unit Price' }}</th>
+                                    <th class="text-end">{{ $isStoreEditor ? 'Store Net Earnings' : 'Line Total' }}</th>
                                     <th>Notes / Reason</th>
                                     <th class="text-end">Actions</th>
                                 </tr>
@@ -234,7 +263,7 @@
                                     <tr data-existing-item-id="{{ $item->id }}">
                                         <td class="fw-semibold text-dark">
                                             {{ $item->item_name ?: $item->service_name }}
-                                            @if($lineDiscMinor > 0)
+                                            @if(!$isStoreEditor && $lineDiscMinor > 0)
                                                 @php
                                                     $bDiscType = $liveEval['discount_type'] ?? $item->discount_type ?? 'fixed';
                                                     $bDiscVal = (float) ($liveEval['discount_value'] ?? $item->discount_value ?? 0);
@@ -250,9 +279,9 @@
                                         </td>
                                         <td>
                                             @if($item->pricing_mode === 'weight')
-                                                <input type="number" step="0.01" min="0" name="items[{{ $item->id }}][weight_kg]" value="{{ $item->weight_kg }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
+                                                <input type="number" step="0.01" min="0" name="items[{{ $item->id }}][weight_kg]" value="{{ $item->weight_kg }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-service-id="{{ $item->service_id }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
                                             @else
-                                                <input type="number" step="1" min="0" name="items[{{ $item->id }}][quantity]" value="{{ $item->quantity }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
+                                                <input type="number" step="1" min="0" name="items[{{ $item->id }}][quantity]" value="{{ $item->quantity }}" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="{{ $unitMinor }}" data-service-id="{{ $item->service_id }}" data-disc-minor="{{ $lineDiscMinor }}" data-disc-type="{{ $liveEval['discount_type'] ?? $item->discount_type ?? '' }}" data-disc-val="{{ $liveEval['discount_value'] ?? $item->discount_value ?? 0 }}" data-disc-scope="{{ $liveEval['fixed_scope'] ?? 'per_line' }}">
                                             @endif
                                         </td>
                                         <td>{{ $item->pricing_mode === 'weight' ? 'kg' : ($item->unit_name ?: 'item') }}</td>
@@ -260,7 +289,7 @@
                                             <input type="text" class="form-control form-control-sm bg-light" value="{{ $unitDec }}" readonly tabindex="-1">
                                         </td>
                                         <td class="text-end fw-semibold js-dp-line-total">
-                                            @if($lineDiscMinor > 0)
+                                            @if(!$isStoreEditor && $lineDiscMinor > 0)
                                                 <del class="text-muted small me-1">{{ $currencyService->formatMinor($rawLineMinor, $booking->currency) }}</del>
                                                 <span class="text-success">{{ $currencyService->formatMinor(max(0, $rawLineMinor - $lineDiscMinor), $booking->currency) }}</span>
                                             @else
@@ -289,25 +318,39 @@
         $dpFeesMinor = (int) $booking->service_fee_minor + (int) $booking->collection_delivery_fee_minor + (int) $booking->tip_amount_minor + (int) $booking->tax_minor;
     @endphp
     <div class="dp-card p-3 p-md-4 mb-3" style="background: #FFFDF7; border-color: #FDE68A;">
-        <h6 class="fw-bold mb-2" style="color: #171717;">Booking Price Summary</h6>
-        <div class="row g-2 small">
-            <div class="col-6 col-md-3">
-                <div class="text-muted">Original Items Subtotal</div>
-                <div class="fw-bold fs-6" id="dpSummaryOriginalSubtotal">-</div>
+        @if($isStoreEditor)
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h6 class="fw-bold mb-1" style="color: #171717;">Your Estimated Store Earnings</h6>
+                    <div class="small text-muted">Calculated from actual service prices before Customer discounts, after Fresh Go commission.</div>
+                </div>
+                @if($storeNetRatio === null)
+                    <span class="badge bg-warning-subtle text-warning-emphasis px-3 py-2">Store commission is not configured. Contact Admin.</span>
+                @else
+                    <div class="fs-4 fw-bold text-success" id="dpSummaryStoreNetEarnings">-</div>
+                @endif
             </div>
-            <div class="col-6 col-md-3">
-                <div class="text-muted">Applied Fresh Go Discount</div>
-                <div class="fw-bold fs-6 text-success" id="dpSummaryDiscount">-</div>
+        @else
+            <h6 class="fw-bold mb-2" style="color: #171717;">Booking Price Summary</h6>
+            <div class="row g-2 small">
+                <div class="col-6 col-md-3">
+                    <div class="text-muted">Original Items Subtotal</div>
+                    <div class="fw-bold fs-6" id="dpSummaryOriginalSubtotal">-</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted">Applied Fresh Go Discount</div>
+                    <div class="fw-bold fs-6 text-success" id="dpSummaryDiscount">-</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted">Service &amp; Delivery Fees</div>
+                    <div class="fw-bold fs-6" id="dpSummaryFees">{{ $currencyService->formatMinor($dpFeesMinor, $booking->currency) }}</div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted">Estimated / Final Customer Total</div>
+                    <div class="fw-bold fs-6 text-dark" id="dpSummaryFinalTotal">-</div>
+                </div>
             </div>
-            <div class="col-6 col-md-3">
-                <div class="text-muted">Service &amp; Delivery Fees</div>
-                <div class="fw-bold fs-6" id="dpSummaryFees">{{ $currencyService->formatMinor($dpFeesMinor, $booking->currency) }}</div>
-            </div>
-            <div class="col-6 col-md-3">
-                <div class="text-muted">Estimated / Final Customer Total</div>
-                <div class="fw-bold fs-6 text-dark" id="dpSummaryFinalTotal">-</div>
-            </div>
-        </div>
+        @endif
     </div>
 
     <div class="position-sticky bottom-0 bg-white border-top p-3 d-flex justify-content-end gap-2 rounded-3 shadow-sm">
@@ -412,13 +455,34 @@
         const pow = Math.pow(10, decimals);
         let totalGross = 0;
         let totalDisc = 0;
+        var storeNetRatio = {{ $storeNetRatio !== null ? $storeNetRatio : 'null' }};
+        var storeFixedOverrides = @json($storeServiceOverrides->mapWithKeys(fn($ov, $sid) => $ov->pricing_method === 'fixed' && $ov->fixed_payout_minor !== null ? [(string)$sid => (int)$ov->fixed_payout_minor] : []));
+        let totalStoreNet = 0;
         $('.js-dp-qty-input').each(function () {
+            if (storeNetRatio !== null || Object.keys(storeFixedOverrides).length > 0) {
+                var $inp = $(this);
+                var $row = $inp.closest('tr');
+                var sid = String($inp.data('service-id') || $row.data('service-id') || '');
+                var unitMinor = parseInt($inp.data('unit-minor') || 0, 10);
+                var qty = parseFloat($inp.val() || 0);
+                if (isNaN(qty) || qty < 0) qty = 0;
+                var netUnitMinor = storeFixedOverrides[sid] !== undefined
+                    ? storeFixedOverrides[sid]
+                    : (storeNetRatio !== null ? Math.round(unitMinor * storeNetRatio) : unitMinor);
+                var netLineMinor = Math.round(qty * netUnitMinor);
+                totalStoreNet += netLineMinor;
+                $row.find('input[readonly]').val((netUnitMinor / pow).toFixed(decimals));
+                $row.find('.js-dp-line-total').html('<span class="fw-semibold text-success">' + currencyCode + ' ' + (netLineMinor / pow).toFixed(decimals) + '</span>');
+            }
             const amt = computeRowAmounts($(this));
             totalGross += amt.lineMinor;
             totalDisc += amt.discMinor;
         });
         const finalMinor = Math.max(0, totalGross - totalDisc + fixedFeesMinor);
         $('#dpSummaryOriginalSubtotal').text(currencyCode + ' ' + (totalGross / pow).toFixed(decimals));
+        if (storeNetRatio !== null || Object.keys(storeFixedOverrides).length > 0) {
+            $('#dpSummaryStoreNetEarnings').text(currencyCode + ' ' + (totalStoreNet / pow).toFixed(decimals));
+        }
         $('#dpSummaryDiscount').text('-' + currencyCode + ' ' + (totalDisc / pow).toFixed(decimals));
         $('#dpSummaryFinalTotal').text(currencyCode + ' ' + (finalMinor / pow).toFixed(decimals));
     }
@@ -466,6 +530,13 @@
         const svcId = $sel.val();
         if (!svcId) return;
 
+        const $existingInput = $card.find('.js-dp-items-tbody .js-dp-qty-input[data-service-id="' + svcId + '"]');
+        if ($existingInput.length > 0) {
+            $existingInput.first().focus();
+            alert('This service is already added. Please update its quantity or weight instead.');
+            return;
+        }
+
         const name = $opt.data('name');
         const mode = $opt.data('mode');
         const unit = $opt.data('unit');
@@ -482,13 +553,13 @@
 
         const discAttrs = ' data-disc-minor="0" data-disc-type="' + $('<span>').text(discType).html() + '" data-disc-val="' + discVal + '" data-disc-scope="' + $('<span>').text(discScope).html() + '"';
         const qtyInput = mode === 'weight'
-            ? '<input type="number" step="0.01" min="0.01" name="new_items[' + idx + '][weight_kg]" value="1.00" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '"' + discAttrs + '>'
-            : '<input type="number" step="1" min="1" name="new_items[' + idx + '][quantity]" value="1" class="form-control form-control-sm js-dp-qty-input" data-unit-minor="' + unitMinor + '"' + discAttrs + '>';
+            ? '<input type="number" step="0.01" min="0.01" name="new_items[' + idx + '][weight_kg]" value="1.00" class="form-control form-control-sm js-dp-qty-input" data-service-id="' + svcId + '" data-unit-minor="' + unitMinor + '"' + discAttrs + '>'
+            : '<input type="number" step="1" min="1" name="new_items[' + idx + '][quantity]" value="1" class="form-control form-control-sm js-dp-qty-input" data-service-id="' + svcId + '" data-unit-minor="' + unitMinor + '"' + discAttrs + '>';
 
         const kindLabel = discType === 'percentage'
             ? (String(discVal).replace(/\.00$/, '') + '%')
             : ('Flat ' + currencyCode + ' ' + discVal.toFixed(decimals));
-        const discBadgeHtml = discName ? ' <span class="badge rounded-pill text-dark ms-1" style="background: #FFC629; font-size: 0.68rem;">' + $('<span>').text(discName + ' (' + kindLabel + ')').html() + '</span>' : '';
+        const discBadgeHtml = {{ $isStoreEditor ? 'false' : 'true' }} && discName ? ' <span class="badge rounded-pill text-dark ms-1" style="background: #FFC629; font-size: 0.68rem;">' + $('<span>').text(discName + ' (' + kindLabel + ')').html() + '</span>' : '';
         const rowHtml = '<tr>'
             + '<td class="fw-semibold text-dark">' + $('<span>').text(name).html() + discBadgeHtml
             + '<input type="hidden" name="new_items[' + idx + '][service_id]" value="' + svcId + '"></td>'

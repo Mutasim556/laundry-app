@@ -1470,7 +1470,15 @@
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span class="text-muted">
                                         Store Processing Cost
-                                        @if($profitSummary['store_commission_rate'] !== null)
+                                        @php
+                                            $hasFixedStorePayout = $booking->assigned_store_id
+                                                && \App\Models\StoreServicePrice::where('store_id', $booking->assigned_store_id)
+                                                    ->where('pricing_method', 'fixed')
+                                                    ->exists();
+                                        @endphp
+                                        @if($hasFixedStorePayout)
+                                            <span class="badge bg-light text-secondary border ms-1" style="font-size: 0.65rem;">Fixed Payout</span>
+                                        @elseif($profitSummary['store_commission_rate'] !== null)
                                             <span class="badge bg-light text-secondary border ms-1" style="font-size: 0.65rem;">{{ number_format((float) $profitSummary['store_commission_rate'], 1) }}% comm.</span>
                                         @endif
                                     </span>
