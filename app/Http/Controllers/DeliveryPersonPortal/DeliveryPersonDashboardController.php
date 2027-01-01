@@ -157,7 +157,12 @@ class DeliveryPersonDashboardController extends Controller
         return $this->listAssignments($request, DeliveryAssignment::TYPE_FINAL_DELIVERY, 'Final Delivery Bookings');
     }
 
-    protected function listAssignments(Request $request, ?string $type, string $heading): View|JsonResponse
+    public function cancelledBookings(Request $request): View|JsonResponse
+    {
+        return $this->listAssignments($request, null, 'Cancelled Bookings', true);
+    }
+
+    protected function listAssignments(Request $request, ?string $type, string $heading, bool $onlyCancelled = false): View|JsonResponse
     {
         $person = $this->person();
         $tz = (string) config('app.timezone', 'UTC');
@@ -187,6 +192,9 @@ class DeliveryPersonDashboardController extends Controller
         }
 
         $query = DeliveryAssignment::query()
+            ->whereHas('booking', fn ($bq) => $onlyCancelled
+                ? $bq->where('booking_status', Booking::STATUS_CANCELLED)
+                : $bq->where('booking_status', '!=', Booking::STATUS_CANCELLED))
             ->with(['booking.assignedStore', 'store', 'latestPickupRequest', 'ledgerEntries'])
             ->where('delivery_person_id', $person->id)
             ->whereNotIn('status', [DeliveryAssignment::STATUS_CANCELLED, DeliveryAssignment::STATUS_FAILED])

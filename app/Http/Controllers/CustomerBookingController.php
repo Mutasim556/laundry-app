@@ -264,6 +264,85 @@ class CustomerBookingController extends Controller
         ]);
     }
 
+    public function cancellationPreview(Request $request, string $reference): JsonResponse
+    {
+        $booking = Booking::where('reference', $reference)->firstOrFail();
+        abort_unless($this->canAccessBooking($request, $booking), 403);
+
+        $eligibility = app(\App\Services\BookingCancellationService::class)->canCustomerCancel($booking);
+        $preview = app(\App\Services\CustomerCancellationFineService::class)->previewFine($booking);
+        $pendingRequest = $booking->cancellationRequests()
+            ->where('status', \App\Models\CustomerCancellationRequest::STATUS_PENDING_REVIEW)
+            ->first();
+
+        return response()->json([
+            'success' => true,
+            'direct_allowed' => $eligibility['allowed'],
+            'eligibility_code' => $eligibility['code'],
+            'can_request_review' => ! $eligibility['allowed']
+                && ! in_array($booking->booking_status, [Booking::STATUS_CANCELLED, Booking::STATUS_COMPLETED], true)
+                && ! $pendingRequest,
+            'has_pending_request' => (bool) $pendingRequest,
+            'preview' => $preview,
+        ]);
+    }
+
+    public function requestCancellation(Request $request, string $reference): JsonResponse
+    {
+        $booking = Booking::where('reference', $reference)->firstOrFail();
+        abort_unless($this->canAccessBooking($request, $booking), 403);
+
+        if (in_array($booking->booking_status, [Booking::STATUS_CANCELLED, Booking::STATUS_COMPLETED], true)) {
+            return response()->json(['success' => false, 'message' => 'This booking cannot be cancelled.'], 422);
+        }
+
+        $exists = $booking->cancellationRequests()
+            ->where('status', \App\Models\CustomerCancellationRequest::STATUS_PENDING_REVIEW)
+            ->exists();
+        if ($exists) {
+            return response()->json(['success' => false, 'message' => 'A cancellation request is already pending Admin review.'], 422);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:120'],
+            'description' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $preview = app(\App\Services\CustomerCancellationFineService::class)->previewFine($booking);
+
+        $req = \App\Models\CustomerCancellationRequest::create([
+            'booking_id' => $booking->id,
+            'user_id' => $request->user()->id,
+            'request_type' => \App\Models\CustomerCancellationRequest::TYPE_ADMIN_REVIEW,
+            'status' => \App\Models\CustomerCancellationRequest::STATUS_PENDING_REVIEW,
+            'fine_stage' => $preview['fine_stage'],
+            'fine_configured_minor' => $preview['fine_configured_minor'],
+            'fine_applied_minor' => $preview['applicable_fine_minor'],
+            'currency' => $preview['currency'],
+            'reason' => $validated['reason'],
+            'description' => $validated['description'] ?? null,
+            'booking_status_at_request' => $booking->booking_status,
+            'financial_snapshot' => $preview,
+            'idempotency_key' => 'cancel_req:' . $booking->id . ':' . $request->user()->id,
+        ]);
+
+        \App\Models\BookingAuditLog::create([
+            'booking_id' => $booking->id,
+            'actor_type' => 'customer',
+            'actor_id' => $request->user()->id,
+            'actor_name' => $request->user()->name,
+            'action' => 'cancellation_requested',
+            'summary' => "Customer submitted cancellation request ({$validated['reason']}).",
+            'ip_address' => $request->ip(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Cancellation request submitted for Admin review.',
+            'request_id' => $req->id,
+        ]);
+    }
+
     public function cancel(Request $request, string $reference, \App\Services\BookingCancellationService $cancellationService): JsonResponse
     {
         $booking = Booking::where('reference', $reference)->firstOrFail();

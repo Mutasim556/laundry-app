@@ -107,7 +107,24 @@ class MyIncomeReportService
                 ? (int) ($storeShareByBooking->get($booking->id)?->store_share_minor ?? 0)
                 : 0;
 
-            $recognizedMinor = $basis === 'cash' ? $paidMinor : $grossMinor;
+            $isCancelled = $booking->booking_status === Booking::STATUS_CANCELLED;
+            $fineCollectedForBooking = 0;
+            if ($isCancelled) {
+                $cancelReq = $booking->cancellationRequests()
+                    ->whereIn('status', ['approved', 'completed'])
+                    ->latest('id')
+                    ->first();
+                if ($cancelReq) {
+                    $fineCollectedForBooking = max(0, (int) $cancelReq->fine_applied_minor - (int) $cancelReq->unpaid_fine_minor);
+                }
+                $opFineCollected = (int) \App\Models\OperationalFineIncident::where('booking_id', $booking->id)
+                    ->whereIn('status', [\App\Models\OperationalFineIncident::STATUS_APPROVED, \App\Models\OperationalFineIncident::STATUS_APPLIED])
+                    ->sum('collected_minor');
+                $fineCollectedForBooking += $opFineCollected;
+                $recognizedMinor = $fineCollectedForBooking;
+            } else {
+                $recognizedMinor = $basis === 'cash' ? $paidMinor : $grossMinor;
+            }
             $contributionMinor = $recognizedMinor - $storeShareMinor - $refundMinor - $dpCostMinor - $feeMinor;
 
             $buckets[$type]['bookings']++;

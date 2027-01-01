@@ -569,6 +569,18 @@ class StorePickupDeliveryService
                 ]);
             }
 
+            $hasFinalDeliveryPhoto = \App\Models\BookingFinalDeliveryPhoto::query()
+                ->where('booking_id', $lockedBooking->id)
+                ->where('delivery_assignment_id', $finalAssignment->id)
+                ->lockForUpdate()
+                ->exists();
+
+            if (! $hasFinalDeliveryPhoto) {
+                throw ValidationException::withMessages([
+                    'final_delivery_photos' => ['Please upload at least one final delivery photo before confirming delivery.'],
+                ]);
+            }
+
             $pickupRequest = BookingStorePickupRequest::query()
                 ->where('booking_id', $lockedBooking->id)
                 ->where('delivery_assignment_id', $finalAssignment->id)

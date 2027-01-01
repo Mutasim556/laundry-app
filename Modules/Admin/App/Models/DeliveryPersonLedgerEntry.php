@@ -18,6 +18,8 @@ class DeliveryPersonLedgerEntry extends Model
     public const TYPE_AUTHORIZED_CORRECTION = 'authorized_correction';
     public const TYPE_WITHDRAWAL_RESERVATION = 'withdrawal_reservation';
     public const TYPE_WITHDRAWAL_RELEASE = 'withdrawal_release';
+    public const TYPE_ASSIGNMENT_FINE = 'assignment_fine';
+    public const TYPE_ASSIGNMENT_FINE_REVERSAL = 'assignment_fine_reversal';
 
     protected $fillable = [
         'entry_reference',

@@ -1993,6 +1993,38 @@ class BookingManagementController extends Controller
         /** @var DeliveryLogisticsService $logistics */
         $logistics = app(DeliveryLogisticsService::class);
 
+        $applyFine = $isReassignment && $request->boolean('apply_fine');
+        $fineAmountMinor = 0;
+        $fineReason = '';
+        $fineIdempotencyKey = trim((string) $request->input('fine_idempotency_key', ''));
+        if ($applyFine) {
+            $admin = $request->user('admin');
+            if (! $admin || ! ($admin->can('fine-delivery-persons') || $admin->isSuperAdmin())) {
+                $msg = 'You do not have permission to apply delivery person fines.';
+                return $request->expectsJson()
+                    ? response()->json(['success' => false, 'message' => $msg], 403)
+                    : abort(403, $msg);
+            }
+            $fineAmount = (float) $request->input('fine_amount', 0);
+            $fineAmountMinor = (int) round($fineAmount * 100);
+            $fineReason = trim((string) $request->input('fine_reason', ''));
+            if ($fineAmountMinor <= 0) {
+                $msg = 'Fine amount must be greater than zero.';
+                return $request->expectsJson()
+                    ? response()->json(['success' => false, 'message' => $msg, 'errors' => ['fine_amount' => [$msg]]], 422)
+                    : back()->withErrors(['fine_amount' => $msg])->withInput();
+            }
+            if ($fineReason === '') {
+                $msg = 'Fine reason is required when applying a fine.';
+                return $request->expectsJson()
+                    ? response()->json(['success' => false, 'message' => $msg, 'errors' => ['fine_reason' => [$msg]]], 422)
+                    : back()->withErrors(['fine_reason' => $msg])->withInput();
+            }
+            if ($fineIdempotencyKey === '') {
+                $fineIdempotencyKey = 'reassign-fine:' . $booking->id . ':' . $existingAssignment->id . ':' . $person->id . ':' . $fineAmountMinor;
+            }
+        }
+
         $assignment = DB::transaction(function () use (
             $request,
             $booking,
@@ -2004,7 +2036,11 @@ class BookingManagementController extends Controller
             $postcodeMatched,
             $matchedPostcode,
             $requestedRateMinor,
-            $logistics
+            $logistics,
+            $applyFine,
+            $fineAmountMinor,
+            $fineReason,
+            $fineIdempotencyKey
         ) {
             if ($isReassignment && $existingAssignment) {
                 $oldStatus = $existingAssignment->status;
@@ -2060,6 +2096,37 @@ class BookingManagementController extends Controller
             }
 
             $legLabel = $assignmentType === DeliveryAssignment::TYPE_FINAL_DELIVERY ? 'Final Delivery' : 'Customer Collection';
+            $appliedFine = null;
+            if ($applyFine && $existingAssignment && $existingAssignment->deliveryPerson) {
+                $appliedFine = $logistics->applyAssignmentFine(
+                    $booking,
+                    $existingAssignment->deliveryPerson,
+                    $person,
+                    $existingAssignment,
+                    $newAssignment,
+                    $fineAmountMinor,
+                    $fineReason,
+                    (int) $this->adminId(),
+                    $fineIdempotencyKey
+                );
+                $this->logAudit(
+                    $request,
+                    $booking,
+                    'delivery_person_assignment_fine',
+                    "Applied {$appliedFine->currency} " . number_format($appliedFine->fine_amount_minor / 100, 2) . " fine to {$existingAssignment->deliveryPerson->full_name} ({$existingAssignment->deliveryPerson->code}) during {$legLabel} reassignment",
+                    [
+                        'fine_reference' => $appliedFine->fine_reference,
+                        'outgoing_delivery_person_id' => $existingAssignment->delivery_person_id,
+                        'incoming_delivery_person_id' => $person->id,
+                        'original_assignment_id' => $existingAssignment->id,
+                        'assignment_type' => $assignmentType,
+                        'fine_amount_minor' => $appliedFine->fine_amount_minor,
+                        'fine_reason' => $appliedFine->fine_reason,
+                        'balance_before_minor' => $appliedFine->balance_before_minor,
+                        'balance_after_minor' => $appliedFine->balance_after_minor,
+                    ]
+                );
+            }
             $this->logAudit(
                 $request,
                 $booking,
@@ -2411,6 +2478,49 @@ class BookingManagementController extends Controller
                 'booking_id' => $booking->id,
                 'error' => $e->getMessage(),
             ]);
+        }
+    }
+
+    public function reverseAssignmentFine(Request $request, \Modules\Admin\Models\DeliveryPersonAssignmentFine $fine)
+    {
+        $admin = $request->user('admin');
+        if (! $admin || ! ($admin->hasPermission('fine-delivery-persons') || $admin->isSuperAdmin())) {
+            return response()->json(['success' => false, 'message' => 'You do not have permission to reverse delivery person fines.'], 403);
+        }
+
+        $validated = $request->validate([
+            'reversal_reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        try {
+            $reversed = app(DeliveryLogisticsService::class)->reverseAssignmentFine(
+                $fine,
+                $validated['reversal_reason'],
+                (int) $this->adminId()
+            );
+
+            if ($reversed->booking) {
+                $this->logAudit(
+                    $request,
+                    $reversed->booking,
+                    'delivery_person_assignment_fine_reversal',
+                    "Reversed assignment fine {$reversed->fine_reference} ({$reversed->currency} " . number_format($reversed->fine_amount_minor / 100, 2) . "): {$reversed->reversal_reason}",
+                    [
+                        'fine_reference' => $reversed->fine_reference,
+                        'outgoing_delivery_person_id' => $reversed->outgoing_delivery_person_id,
+                        'fine_amount_minor' => $reversed->fine_amount_minor,
+                        'reversal_reason' => $reversed->reversal_reason,
+                    ]
+                );
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Fine {$reversed->fine_reference} reversed.",
+                'fine' => $reversed,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
     }
 }

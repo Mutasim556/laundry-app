@@ -383,3 +383,245 @@ test('booking pickup photos model and relationship work on private local disk', 
     expect($booking->pickupPhotos()->count())->toBe(1);
     expect($booking->pickupPhotos()->first()->note)->toBe('2 bags collected');
 });
+
+test('cancellation fine stage 1 settles from reserved wallet and releases remainder', function () {
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_ENABLED, '1');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE1_MINOR, '1000'); // GBP 10.00
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE2_MINOR, '2000'); // GBP 20.00
+
+    $user = User::factory()->create();
+    $booking = Booking::create([
+        'reference' => 'LND-FINE-0001',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900010',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'initial_payment_required_minor' => 2000,
+        'assigned_store_id' => 1,
+        'booking_status' => Booking::STATUS_STORE_ASSIGNED,
+        'payment_status' => 'pending',
+    ]);
+
+    app(CustomerWalletService::class)->creditAndReserveForBooking($user->id, $booking, 2000, 'stripe', 'pi_fine_1');
+
+    app(\App\Services\BookingCancellationService::class)->cancelByCustomer(
+        $booking->fresh(),
+        $user->id,
+        'Change of Plans'
+    );
+
+    $wallet = CustomerWallet::where('user_id', $user->id)->firstOrFail();
+    expect($wallet->available_minor)->toBe(1000); // GBP 10.00 released
+    expect($wallet->reserved_minor)->toBe(0);
+    expect($wallet->total_minor)->toBe(1000);     // GBP 10.00 retained as fine
+
+    $req = \App\Models\CustomerCancellationRequest::where('booking_id', $booking->id)->firstOrFail();
+    expect($req->fine_stage)->toBe(\App\Models\CustomerCancellationRequest::STAGE_AFTER_STORE);
+    expect($req->fine_applied_minor)->toBe(1000);
+    expect($req->wallet_released_minor)->toBe(1000);
+});
+
+test('cancellation fine stage 2 takes priority when collection delivery person was assigned', function () {
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_ENABLED, '1');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE1_MINOR, '1000');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE2_MINOR, '2000');
+
+    $user = User::factory()->create();
+    $booking = Booking::create([
+        'reference' => 'LND-FINE-0002',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900011',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'initial_payment_required_minor' => 2000,
+        'assigned_store_id' => 1,
+        'booking_status' => Booking::STATUS_DELIVERY_MAN_ASSIGNED,
+        'payment_status' => 'pending',
+    ]);
+
+    $preview = app(\App\Services\CustomerCancellationFineService::class)->previewFine($booking);
+    expect($preview['fine_stage'])->toBe(\App\Models\CustomerCancellationRequest::STAGE_AFTER_COLLECTION);
+    expect($preview['applicable_fine_minor'])->toBe(2000);
+});
+
+test('stage 2 zero fine does not fall back to stage 1 fine', function () {
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_ENABLED, '1');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE1_MINOR, '500'); // GBP 5.00
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE2_MINOR, '0');   // GBP 0.00
+
+    $user = User::factory()->create();
+    $booking = Booking::create([
+        'reference' => 'LND-FINE-0003',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900012',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'initial_payment_required_minor' => 2000,
+        'assigned_store_id' => 1,
+        'booking_status' => Booking::STATUS_DELIVERY_MAN_ASSIGNED,
+        'payment_status' => 'pending',
+    ]);
+
+    $preview = app(\App\Services\CustomerCancellationFineService::class)->previewFine($booking);
+    expect($preview['fine_stage'])->toBe(\App\Models\CustomerCancellationRequest::STAGE_AFTER_COLLECTION);
+    expect($preview['fine_configured_minor'])->toBe(0);
+    expect($preview['applicable_fine_minor'])->toBe(0);
+});
+
+test('automatic customer cancellation at stage 2 before pickup deducts fine and releases remainder', function () {
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_ENABLED, '1');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE1_MINOR, '1000');
+    Setting::set(\App\Services\CustomerCancellationFineService::SETTING_STAGE2_MINOR, '200'); // GBP 2.00
+
+    $user = User::factory()->create();
+    $booking = Booking::create([
+        'reference' => 'LND-AUTO-S2-0001',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900013',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'initial_payment_required_minor' => 2000,
+        'assigned_store_id' => 1,
+        'booking_status' => Booking::STATUS_DELIVERY_MAN_ASSIGNED,
+        'payment_status' => 'pending',
+    ]);
+
+    app(CustomerWalletService::class)->creditAndReserveForBooking($user->id, $booking, 2000, 'stripe', 'pi_auto_s2');
+
+    app(\App\Services\BookingCancellationService::class)->cancelByCustomer(
+        $booking->fresh(),
+        $user->id,
+        'Change of Plans'
+    );
+
+    $wallet = CustomerWallet::where('user_id', $user->id)->firstOrFail();
+    expect($wallet->available_minor)->toBe(1800); // GBP 18.00 returned
+    expect($wallet->reserved_minor)->toBe(0);
+    expect($wallet->total_minor)->toBe(1800);
+
+    // After physical pickup, automatic cancellation is blocked
+    $pickedUpBooking = Booking::create([
+        'reference' => 'LND-AUTO-BLOCK-0001',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900014',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'booking_status' => Booking::STATUS_DELIVERY_MAN_PICKED_UP,
+        'collection_picked_up_at' => now(),
+        'payment_status' => 'pending',
+    ]);
+
+    $eligibility = app(\App\Services\BookingCancellationService::class)->canCustomerCancel($pickedUpBooking);
+    expect($eligibility['allowed'])->toBeFalse();
+    expect($eligibility['code'])->toBe('operational_stage_started');
+});
+
+test('delivery and no-show fine service supports 4 independent fines, idempotent approval, and rejection', function () {
+    Setting::set(\App\Services\DeliveryNoShowFineService::SETTING_ENABLED, '1');
+    Setting::set(\App\Services\DeliveryNoShowFineService::SETTING_DP_COLLECTION_MINOR, '500');
+    Setting::set(\App\Services\DeliveryNoShowFineService::SETTING_DP_FINAL_DELIVERY_MINOR, '800');
+    Setting::set(\App\Services\DeliveryNoShowFineService::SETTING_CUST_MISSED_COLLECTION_MINOR, '300');
+    Setting::set(\App\Services\DeliveryNoShowFineService::SETTING_CUST_MISSED_FINAL_DELIVERY_MINOR, '400');
+
+    $user = User::factory()->create();
+    app(CustomerWalletService::class)->adminAdjustWallet($user->id, 1000, 1, 'Initial available');
+
+    $booking = Booking::create([
+        'reference' => 'LND-OP-FINE-0001',
+        'user_id' => $user->id,
+        'customer_name' => $user->name,
+        'customer_email' => $user->email,
+        'customer_phone' => '+447700900015',
+        'address_snapshot' => [],
+        'schedule_snapshot' => [],
+        'services_snapshot' => [],
+        'contact_snapshot' => [],
+        'currency' => 'GBP',
+        'estimated_amount_minor' => 10000,
+        'final_amount_minor' => 10000,
+        'booking_status' => Booking::STATUS_CONFIRMED,
+        'payment_status' => 'pending',
+    ]);
+
+    $fineService = app(\App\Services\DeliveryNoShowFineService::class);
+    $inc = $fineService->recordIncident([
+        'booking_id' => $booking->id,
+        'user_id' => $user->id,
+        'job_type' => \App\Models\OperationalFineIncident::JOB_COLLECTION,
+        'fine_type' => \App\Models\OperationalFineIncident::FINE_CUST_MISSED_COLLECTION,
+        'responsible_party' => \App\Models\OperationalFineIncident::PARTY_CUSTOMER,
+        'reason' => 'Customer unavailable after 10 min wait',
+        'waited_minutes' => 10,
+        'contact_attempts_count' => 2,
+    ]);
+
+    $approved = $fineService->approveAndSettle($inc, 1, 'Verified evidence', true);
+    expect($approved->status)->toBe(\App\Models\OperationalFineIncident::STATUS_APPLIED);
+    expect($approved->collected_minor)->toBe(300);
+
+    // Duplicate approval must be idempotent
+    $fineService->approveAndSettle($approved, 1, 'Duplicate', true);
+    $wallet = CustomerWallet::where('user_id', $user->id)->firstOrFail();
+    expect($wallet->available_minor)->toBe(700);
+
+    // Rejected incident incurs 0 fine
+    $inc2 = $fineService->recordIncident([
+        'booking_id' => $booking->id,
+        'delivery_person_id' => 1,
+        'job_type' => \App\Models\OperationalFineIncident::JOB_FINAL_DELIVERY,
+        'fine_type' => \App\Models\OperationalFineIncident::FINE_DP_FINAL_DELIVERY,
+        'responsible_party' => \App\Models\OperationalFineIncident::PARTY_DELIVERY_PERSON,
+        'reason' => 'Traffic delay',
+    ]);
+    $rejected = $fineService->rejectIncident($inc2, 1, 'Valid operational excuse');
+    expect($rejected->status)->toBe(\App\Models\OperationalFineIncident::STATUS_REJECTED);
+    expect($rejected->assessed_minor)->toBe(0);
+
+    // Customer Missed Final Delivery Fine is prohibited
+    $inc3 = $fineService->recordIncident([
+        'booking_id' => $booking->id,
+        'user_id' => $user->id,
+        'job_type' => \App\Models\OperationalFineIncident::JOB_FINAL_DELIVERY,
+        'fine_type' => \App\Models\OperationalFineIncident::FINE_CUST_MISSED_FINAL_DELIVERY,
+        'responsible_party' => \App\Models\OperationalFineIncident::PARTY_CUSTOMER,
+        'reason' => 'Customer unavailable at final delivery',
+    ]);
+    expect($inc3->assessed_minor)->toBe(0);
+    expect(fn () => $fineService->approveAndSettle($inc3, 1, 'Attempted fine', true))
+        ->toThrow(\InvalidArgumentException::class);
+});

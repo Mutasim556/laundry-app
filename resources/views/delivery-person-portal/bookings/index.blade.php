@@ -79,6 +79,7 @@
 </div>
 
 <!-- Monthly Summary Cards -->
+@if(!request()->routeIs('delivery-person.cancelled-bookings.*'))
 <div class="row g-2 mb-3">
     <div class="col-6 col-md">
         <div class="dp-bk-summary-card bg-white">
@@ -111,6 +112,7 @@
         </div>
     </div>
 </div>
+@endif
 
 <!-- Compact AJAX Filters Toolbar -->
 <div class="dp-card p-3 mb-3">

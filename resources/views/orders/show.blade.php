@@ -214,9 +214,18 @@
                                     Cancel Booking
                                 </button>
                             @elseif(!in_array($booking->booking_status, [\App\Models\Booking::STATUS_COMPLETED, \App\Models\Booking::STATUS_CANCELLED], true))
-                                <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3" disabled title="{{ $cancelEligibility['reason'] ?? 'Cancellation unavailable.' }}">
-                                    Cancel Booking
-                                </button>
+                                @php
+                                    $hasPendingCancelReq = $booking->cancellationRequests()
+                                        ->where('status', \App\Models\CustomerCancellationRequest::STATUS_PENDING_REVIEW)
+                                        ->exists();
+                                @endphp
+                                @if($hasPendingCancelReq)
+                                    <span class="badge rounded-pill bg-warning text-dark px-3 py-2 fw-semibold">Cancellation Requested (Pending Review)</span>
+                                @else
+                                    <button type="button" id="custOpenRequestCancelBtn" class="btn btn-sm btn-outline-warning text-dark fw-semibold px-3 rounded-pill" data-bs-toggle="modal" data-bs-target="#custRequestCancelModal">
+                                        Request Cancellation
+                                    </button>
+                                @endif
                             @endif
                         </span>
                         <span id="orderTopStatusBadge" class="badge rounded-pill px-3 py-2 fw-semibold" style="{{ $statusStyle }}">
@@ -1277,6 +1286,88 @@
         @endif
     })();
     </script>
+<!-- Customer Request Cancellation Modal (Admin Review) -->
+<div class="modal fade" id="custRequestCancelModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content rounded-4 border-0 shadow-lg">
+            <div class="modal-header border-bottom" style="background:#FFF8E5;">
+                <div>
+                    <h5 class="modal-title fw-bold mb-0">Request Cancellation</h5>
+                    <div class="small text-muted">Booking {{ $booking->reference }} &middot; Requires Admin Review</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="custReqCancelPreviewBox" class="p-3 rounded-3 bg-light border small mb-3">
+                    Loading fine preview...
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Reason <span class="text-danger">*</span></label>
+                    <select id="custReqCancelReason" class="form-select form-select-sm mb-2">
+                        <option value="Change of Plans">Change of Plans</option>
+                        <option value="Wrong Booking">Wrong Booking</option>
+                        <option value="No Longer Required">No Longer Required</option>
+                        <option value="Schedule Problem">Schedule Problem</option>
+                        <option value="Other">Other</option>
+                    </select>
+                    <textarea id="custReqCancelDesc" class="form-control form-control-sm" rows="2" placeholder="Optional details..."></textarea>
+                </div>
+                <div id="custReqCancelErr" class="alert alert-danger small py-2 d-none mb-0"></div>
+            </div>
+            <div class="modal-footer border-top">
+                <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Close</button>
+                <button type="button" id="custReqCancelSubmitBtn" class="btn btn-warning btn-sm fw-bold text-dark" style="background:#FFC629;border-color:#FFC629;">Submit Request</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const reqModal = document.getElementById('custRequestCancelModal');
+    if (!reqModal) return;
+    reqModal.addEventListener('show.bs.modal', async function () {
+        const box = document.getElementById('custReqCancelPreviewBox');
+        box.innerHTML = 'Loading fine preview...';
+        try {
+            const res = await fetch("{{ route('orders.cancellation-preview', $booking->reference) }}", { headers: { 'Accept': 'application/json' } });
+            const d = await res.json();
+            const p = d.preview;
+            const curr = p.currency || 'GBP';
+            const fmt = (m) => `${curr} ${(m / 100).toFixed(2)}`;
+            box.innerHTML = `
+                <div class="d-flex justify-content-between py-1"><span>Current Stage</span><strong>${p.fine_stage_label}</strong></div>
+                <div class="d-flex justify-content-between py-1"><span>Applicable Cancellation Fine</span><strong class="${p.applicable_fine_minor > 0 ? 'text-danger' : 'text-success'}">${p.applicable_fine_minor > 0 ? fmt(p.applicable_fine_minor) : 'No Cancellation Fine'}</strong></div>
+                <div class="d-flex justify-content-between py-1"><span>Wallet Reserved</span><span>${fmt(p.wallet_reserved_minor)}</span></div>
+            `;
+        } catch (e) {
+            box.innerHTML = 'Unable to load fine preview.';
+        }
+    });
+    document.getElementById('custReqCancelSubmitBtn').addEventListener('click', async function () {
+        const err = document.getElementById('custReqCancelErr');
+        err.classList.add('d-none');
+        this.disabled = true;
+        try {
+            const res = await fetch("{{ route('orders.request-cancellation', $booking->reference) }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+                body: JSON.stringify({
+                    reason: document.getElementById('custReqCancelReason').value,
+                    description: document.getElementById('custReqCancelDesc').value.trim()
+                })
+            });
+            const d = await res.json();
+            if (!res.ok || !d.success) throw new Error(d.message || 'Failed to submit request.');
+            window.location.reload();
+        } catch (e) {
+            err.textContent = e.message;
+            err.classList.remove('d-none');
+            this.disabled = false;
+        }
+    });
+});
+</script>
+
 <!-- Customer Cancel Booking Modal -->
 <div class="modal fade" id="custCancelModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -1288,6 +1379,16 @@
             <form id="custCancelForm" method="POST" action="{{ route('orders.cancel', $booking->reference) }}">
                 @csrf
                 <div class="modal-body small">
+                    <div id="custCancelFinePreviewBox" class="p-3 rounded-3 bg-light border mb-3">
+                        Loading cancellation &amp; fine preview...
+                    </div>
+                    <p class="small text-muted mb-2">By cancelling this booking, you agree that any applicable cancellation fine will be deducted from your eligible booking funds.</p>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="custCancelConsentCheck">
+                        <label class="form-check-label fw-semibold" for="custCancelConsentCheck">
+                            I understand the cancellation fine and agree to cancel my booking.
+                        </label>
+                    </div>
                     <p class="mb-2">Are you sure you want to cancel booking <strong>{{ $booking->reference }}</strong>? This action cannot be undone.</p>
                     <div id="custCancelError" class="alert alert-danger py-2 d-none"></div>
                     <div class="mb-3">
@@ -1352,6 +1453,48 @@ document.getElementById('custCancelForm')?.addEventListener('submit', async func
         btn.disabled = false;
         btn.textContent = 'Confirm Cancellation';
     }
+});
+</script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const custCancelModal = document.getElementById('custCancelModal');
+    if (!custCancelModal) return;
+    const consentCheck = document.getElementById('custCancelConsentCheck');
+    const confirmBtn = custCancelModal.querySelector('button[type="submit"]');
+    const previewBox = document.getElementById('custCancelFinePreviewBox');
+
+    function syncCancelBtn() {
+        if (confirmBtn && consentCheck) {
+            confirmBtn.disabled = !consentCheck.checked;
+        }
+    }
+
+    if (consentCheck) {
+        consentCheck.addEventListener('change', syncCancelBtn);
+    }
+
+    custCancelModal.addEventListener('show.bs.modal', async function () {
+        if (consentCheck) consentCheck.checked = false;
+        syncCancelBtn();
+        if (previewBox) previewBox.innerHTML = 'Loading cancellation &amp; fine preview...';
+        try {
+            const res = await fetch("{{ route('orders.cancellation-preview', $booking->reference) }}", { headers: { 'Accept': 'application/json' } });
+            const d = await res.json();
+            const p = d.preview;
+            const curr = p.currency || 'GBP';
+            const fmt = (m) => `${curr} ${(m / 100).toFixed(2)}`;
+            if (previewBox) {
+                previewBox.innerHTML = `
+                    <div class="d-flex justify-content-between py-1"><span>Current Stage</span><strong>${p.fine_stage_label}</strong></div>
+                    <div class="d-flex justify-content-between py-1"><span>Reserved Wallet</span><strong>${fmt(p.wallet_reserved_minor)}</strong></div>
+                    <div class="d-flex justify-content-between py-1"><span>Cancellation Fine</span><strong class="${p.applicable_fine_minor > 0 ? 'text-danger' : 'text-success'}">${p.applicable_fine_minor > 0 ? fmt(p.applicable_fine_minor) : 'No cancellation fine applies.'}</strong></div>
+                    <div class="d-flex justify-content-between py-1 border-top mt-1 pt-1"><span>Returned to Available Wallet</span><strong class="text-success">${fmt(p.wallet_release_minor)}</strong></div>
+                `;
+            }
+        } catch (e) {
+            if (previewBox) previewBox.innerHTML = 'Unable to load fine preview.';
+        }
+    });
 });
 </script>
 </body>

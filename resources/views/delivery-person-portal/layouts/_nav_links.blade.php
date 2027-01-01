@@ -6,6 +6,7 @@
         'delivery-person.collection-jobs.*',
         'delivery-person.final-deliveries.*',
         'delivery-person.final-delivery-jobs.*',
+        'delivery-person.cancelled-bookings.*',
         'delivery-person.tags.*'
     );
     $finActive = request()->routeIs(
@@ -68,6 +69,14 @@
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 17h4V5H2v12h3"/><path d="M20 17h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5v8h1"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
                 </span>
                 <span class="dp-nav-label">Final Deliveries</span>
+            </a>
+            <a href="{{ route('delivery-person.cancelled-bookings.index') }}"
+               class="dp-nav-link dp-sub-link {{ request()->routeIs('delivery-person.cancelled-bookings.*') ? 'active' : '' }}"
+               title="Cancelled">
+                <span class="dp-nav-ico" style="color: #DC2626;">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>
+                </span>
+                <span class="dp-nav-label">Cancelled</span>
             </a>
             <a href="{{ route('delivery-person.tags.index') }}"
                class="dp-nav-link dp-sub-link {{ request()->routeIs('delivery-person.tags.*') ? 'active' : '' }}"

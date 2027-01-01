@@ -11,6 +11,7 @@ use Illuminate\Validation\ValidationException;
 use Modules\Admin\Models\DeliveryAssignment;
 use Modules\Admin\Models\DeliveryAssignmentEvent;
 use Modules\Admin\Models\DeliveryPerson;
+use Modules\Admin\Models\DeliveryPersonAssignmentFine;
 use Modules\Admin\Models\DeliveryPersonLedgerEntry;
 use Modules\Admin\Models\DeliveryPersonPayout;
 use Modules\Admin\Models\DeliveryPersonPostcode;
@@ -651,6 +652,7 @@ class DeliveryLogisticsService
             ->whereIn('transaction_type', [
                 DeliveryPersonLedgerEntry::TYPE_EARNING_ADJUSTMENT,
                 DeliveryPersonLedgerEntry::TYPE_AUTHORIZED_CORRECTION,
+                DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE_REVERSAL,
             ])
             ->where('direction', 'credit')
             ->sum('amount_minor');
@@ -660,8 +662,19 @@ class DeliveryLogisticsService
                 DeliveryPersonLedgerEntry::TYPE_EARNING_ADJUSTMENT,
                 DeliveryPersonLedgerEntry::TYPE_AUTHORIZED_CORRECTION,
                 DeliveryPersonLedgerEntry::TYPE_EARNING_REVERSAL,
+                DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE,
             ])
             ->where('direction', 'debit')
+            ->sum('amount_minor');
+
+        $assignmentFinesMinor = (int) $entries
+            ->where('transaction_type', DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE)
+            ->where('direction', 'debit')
+            ->sum('amount_minor');
+
+        $assignmentFineReversalsMinor = (int) $entries
+            ->where('transaction_type', DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE_REVERSAL)
+            ->where('direction', 'credit')
             ->sum('amount_minor');
 
         $netAdjustmentsMinor = $adjustmentsCreditMinor - $adjustmentsDebitMinor;
@@ -686,7 +699,7 @@ class DeliveryLogisticsService
 
         $netPaidMinor = $totalPaidMinor - $payoutReversalsMinor;
         $totalPayableMinor = $earningsMinor + $netAdjustmentsMinor;
-        $outstandingMinor = max(0, $totalPayableMinor - $netPaidMinor - $netWithdrawalCommittedMinor);
+        $outstandingMinor = $totalPayableMinor - $netPaidMinor - $netWithdrawalCommittedMinor;
 
         $pendingMinor = (int) $person->assignments()
             ->where('earnings_status', 'pending')
@@ -701,7 +714,124 @@ class DeliveryLogisticsService
             'total_paid_minor' => $netPaidMinor,
             'outstanding_balance_minor' => $outstandingMinor,
             'pending_earnings_minor' => $pendingMinor,
+            'assignment_fines_minor' => $assignmentFinesMinor,
+            'assignment_fine_reversals_minor' => $assignmentFineReversalsMinor,
         ];
+    }
+
+    public function applyAssignmentFine(
+        Booking $booking,
+        DeliveryPerson $outgoingPerson,
+        DeliveryPerson $incomingPerson,
+        DeliveryAssignment $originalAssignment,
+        DeliveryAssignment $newAssignment,
+        int $fineAmountMinor,
+        string $reason,
+        int $adminId,
+        string $idempotencyKey
+    ): DeliveryPersonAssignmentFine {
+        if ($fineAmountMinor <= 0) {
+            throw new \InvalidArgumentException('Fine amount must be greater than zero.');
+        }
+
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw new \InvalidArgumentException('Fine reason is required.');
+        }
+
+        $existing = DeliveryPersonAssignmentFine::where('idempotency_key', $idempotencyKey)->first();
+        if ($existing) {
+            return $existing;
+        }
+
+        $lockedPerson = DeliveryPerson::whereKey($outgoingPerson->id)->lockForUpdate()->firstOrFail();
+        $currency = strtoupper((string) ($lockedPerson->currency ?: $this->currencyService->code()));
+        $bookingCurrency = strtoupper((string) ($booking->currency ?: $currency));
+        if ($currency !== $bookingCurrency) {
+            throw new \InvalidArgumentException("Currency mismatch between booking ({$bookingCurrency}) and delivery person ({$currency}).");
+        }
+
+        $balanceBeforeMinor = (int) $this->getBalanceSummary($lockedPerson)['outstanding_balance_minor'];
+        $balanceAfterMinor = $balanceBeforeMinor - $fineAmountMinor;
+
+        $ledgerEntry = DeliveryPersonLedgerEntry::create([
+            'entry_reference' => 'DPF-' . strtoupper(Str::random(8)),
+            'delivery_person_id' => $lockedPerson->id,
+            'delivery_assignment_id' => $originalAssignment->id,
+            'booking_id' => $booking->id,
+            'transaction_type' => DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE,
+            'direction' => 'debit',
+            'amount_minor' => $fineAmountMinor,
+            'currency' => $currency,
+            'notes' => "Assignment reassignment fine ({$booking->reference}): {$reason}",
+            'created_by_admin_id' => $adminId,
+            'occurred_at' => now(),
+        ]);
+
+        return DeliveryPersonAssignmentFine::create([
+            'fine_reference' => 'FINE-' . strtoupper(Str::random(8)),
+            'booking_id' => $booking->id,
+            'booking_reference' => $booking->reference,
+            'outgoing_delivery_person_id' => $lockedPerson->id,
+            'incoming_delivery_person_id' => $incomingPerson->id,
+            'original_assignment_id' => $originalAssignment->id,
+            'new_assignment_id' => $newAssignment->id,
+            'assignment_type' => $originalAssignment->assignment_type,
+            'fine_amount_minor' => $fineAmountMinor,
+            'currency' => $currency,
+            'fine_reason' => $reason,
+            'balance_before_minor' => $balanceBeforeMinor,
+            'balance_after_minor' => $balanceAfterMinor,
+            'ledger_entry_id' => $ledgerEntry->id,
+            'admin_id' => $adminId,
+            'idempotency_key' => $idempotencyKey,
+            'status' => DeliveryPersonAssignmentFine::STATUS_APPLIED,
+        ]);
+    }
+
+    public function reverseAssignmentFine(
+        DeliveryPersonAssignmentFine $fine,
+        string $reason,
+        int $adminId
+    ): DeliveryPersonAssignmentFine {
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw new \InvalidArgumentException('Reversal reason is required.');
+        }
+
+        return DB::transaction(function () use ($fine, $reason, $adminId) {
+            /** @var DeliveryPersonAssignmentFine $lockedFine */
+            $lockedFine = DeliveryPersonAssignmentFine::whereKey($fine->id)->lockForUpdate()->firstOrFail();
+            if ($lockedFine->status === DeliveryPersonAssignmentFine::STATUS_REVERSED) {
+                throw new \InvalidArgumentException('This assignment fine has already been reversed.');
+            }
+
+            $lockedPerson = DeliveryPerson::whereKey($lockedFine->outgoing_delivery_person_id)->lockForUpdate()->firstOrFail();
+
+            $reversalEntry = DeliveryPersonLedgerEntry::create([
+                'entry_reference' => 'DPFR-' . strtoupper(Str::random(8)),
+                'delivery_person_id' => $lockedPerson->id,
+                'delivery_assignment_id' => $lockedFine->original_assignment_id,
+                'booking_id' => $lockedFine->booking_id,
+                'transaction_type' => DeliveryPersonLedgerEntry::TYPE_ASSIGNMENT_FINE_REVERSAL,
+                'direction' => 'credit',
+                'amount_minor' => $lockedFine->fine_amount_minor,
+                'currency' => $lockedFine->currency,
+                'notes' => "Assignment fine reversal ({$lockedFine->fine_reference}): {$reason}",
+                'created_by_admin_id' => $adminId,
+                'occurred_at' => now(),
+            ]);
+
+            $lockedFine->update([
+                'status' => DeliveryPersonAssignmentFine::STATUS_REVERSED,
+                'reversal_ledger_entry_id' => $reversalEntry->id,
+                'reversed_by_admin_id' => $adminId,
+                'reversed_at' => now(),
+                'reversal_reason' => $reason,
+            ]);
+
+            return $lockedFine->fresh();
+        });
     }
 
     /**

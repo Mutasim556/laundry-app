@@ -218,6 +218,8 @@ Route::prefix('my-orders')->name('orders.')->group(function () {
     Route::post('/{reference}/pay/stripe', [CustomerBookingController::class, 'payWithStripe'])->middleware(['auth', 'throttle:20,1'])->name('pay.stripe');
     Route::post('/{reference}/pay/paypal', [CustomerBookingController::class, 'payWithPayPal'])->middleware(['auth', 'throttle:20,1'])->name('pay.paypal');
     Route::post('/{reference}/cancel', [CustomerBookingController::class, 'cancel'])->middleware(['throttle:15,1'])->name('cancel');
+    Route::get('/{reference}/cancellation-preview', [CustomerBookingController::class, 'cancellationPreview'])->name('cancellation-preview');
+    Route::post('/{reference}/request-cancellation', [CustomerBookingController::class, 'requestCancellation'])->middleware(['throttle:10,1'])->name('request-cancellation');
     Route::get('/{reference}/pickup-photos/{photo}/view', [CustomerBookingController::class, 'pickupPhotosView'])->name('pickup-photos.view');
     Route::post('/{reference}/claims', [\App\Http\Controllers\CustomerClaimController::class, 'store'])->middleware('throttle:15,1')->name('claims.store');
     Route::get('/claims/evidence/{evidence}', [\App\Http\Controllers\CustomerClaimController::class, 'downloadEvidence'])->name('claims.evidence');

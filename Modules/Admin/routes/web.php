@@ -81,6 +81,17 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('settings/customer-wallet', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'updateSettings'])->name('settings.customer-wallet.update');
             Route::get('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'index'])->name('settings.booking-otp');
             Route::post('settings/booking-otp', [\Modules\Admin\App\Http\Controllers\BookingOtpSettingController::class, 'update'])->name('settings.booking-otp.update');
+            Route::get('settings/customer-cancellation-fines', [\Modules\Admin\App\Http\Controllers\CustomerCancellationFineController::class, 'index'])->name('settings.customer-cancellation-fines');
+            Route::post('settings/customer-cancellation-fines', [\Modules\Admin\App\Http\Controllers\CustomerCancellationFineController::class, 'update'])->name('settings.customer-cancellation-fines.update');
+            Route::get('settings/delivery-no-show-fines', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'settings'])->name('settings.delivery-no-show-fines');
+            Route::post('settings/delivery-no-show-fines', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'updateSettings'])->name('settings.delivery-no-show-fines.update');
+            Route::get('delivery-no-show-incidents', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'index'])->name('delivery-no-show-incidents.index');
+            Route::post('delivery-no-show-incidents/{incident}/approve', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'approve'])->name('delivery-no-show-incidents.approve');
+            Route::post('delivery-no-show-incidents/{incident}/reject', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'reject'])->name('delivery-no-show-incidents.reject');
+            Route::get('bookings/{booking}/incidents', [\Modules\Admin\App\Http\Controllers\DeliveryNoShowFineController::class, 'bookingIncidents'])->name('bookings.incidents');
+            Route::post('cancellation-requests/{cancellationRequest}/approve', [\Modules\Admin\App\Http\Controllers\CustomerCancellationFineController::class, 'approveRequest'])->name('cancellation-requests.approve');
+            Route::post('cancellation-requests/{cancellationRequest}/reject', [\Modules\Admin\App\Http\Controllers\CustomerCancellationFineController::class, 'rejectRequest'])->name('cancellation-requests.reject');
+            Route::get('bookings/{booking}/cancellation-preview', [\Modules\Admin\App\Http\Controllers\CustomerCancellationFineController::class, 'bookingCancellationPreview'])->name('bookings.cancellation-preview');
             Route::get('settings/delivery-person-navigation', [\Modules\Admin\App\Http\Controllers\DeliveryPersonNavigationSettingController::class, 'index'])->name('settings.dp-navigation');
             Route::post('settings/delivery-person-navigation', [\Modules\Admin\App\Http\Controllers\DeliveryPersonNavigationSettingController::class, 'update'])->name('settings.dp-navigation.update');
             Route::get('customer-wallets', [\Modules\Admin\App\Http\Controllers\CustomerWalletController::class, 'index'])->name('customer-wallets.index');
@@ -574,6 +585,9 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::post('/{booking}/assign-courier', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'assignCourier'])
                 ->middleware('permission:manage-bookings,admin')
                 ->name('assign-courier');
+            Route::post('/assignment-fines/{fine}/reverse', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'reverseAssignmentFine'])
+                ->middleware('permission:fine-delivery-persons,admin')
+                ->name('assignment-fines.reverse');
             Route::get('/{booking}/invoice/preview', [\Modules\Admin\App\Http\Controllers\BookingManagementController::class, 'invoicePreview'])
                 ->middleware('permission:view-bookings|manage-bookings,admin')
                 ->name('invoice.preview');

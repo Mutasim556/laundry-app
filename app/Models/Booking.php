@@ -455,6 +455,11 @@ class Booking extends Model
         return $this->hasMany(BookingPickupPhoto::class)->latest('id');
     }
 
+    public function cancellationRequests(): HasMany
+    {
+        return $this->hasMany(CustomerCancellationRequest::class)->latest('id');
+    }
+
     public function storeHandovers(): HasMany
     {
         return $this->hasMany(BookingStoreHandover::class)->orderByDesc('id');

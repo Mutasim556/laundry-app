@@ -41,6 +41,51 @@
     $dpStore = $booking->assignedStore;
 @endphp
 
+<!-- Final Delivery Photos Card -->
+@if(($dpActivePickup && $dpActivePickup->status === \App\Models\BookingStorePickupRequest::STATUS_COLLECTED && $booking->booking_status === \App\Models\Booking::STATUS_ON_DELIVERY) || $booking->booking_status === \App\Models\Booking::STATUS_COMPLETED)
+<div class="dp-card p-3 mb-3" id="dpFinalDeliveryPhotosCard">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div class="d-flex align-items-center gap-2">
+            <span class="d-inline-flex align-items-center justify-content-center rounded-3" style="width:36px;height:36px;background:#FFF8E5;color:#B45309;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </span>
+            <div>
+                <div class="d-flex align-items-center gap-2">
+                    <h6 class="fw-bold mb-0">Final Delivery Photos</h6>
+                    <span class="badge bg-light text-dark border" id="dpFinalPhotoCount">0</span>
+                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle">Required</span>
+                </div>
+                <div class="small text-muted">Capture clear photos as proof of laundry delivery to the Customer.</div>
+            </div>
+        </div>
+        @if($booking->booking_status === \App\Models\Booking::STATUS_ON_DELIVERY)
+        <div class="d-flex flex-wrap gap-2">
+            <label class="btn btn-sm dp-btn-yellow fw-semibold mb-0 d-inline-flex align-items-center gap-1" style="cursor:pointer;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                <span>Take Photo</span>
+                <input type="file" id="dpFinalCameraInput" accept="image/jpeg,image/jpg,image/png,image/webp" capture="environment" class="d-none">
+            </label>
+            <label class="btn btn-sm btn-outline-dark fw-semibold mb-0 d-inline-flex align-items-center gap-1" style="cursor:pointer;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <span>Choose from Gallery</span>
+                <input type="file" id="dpFinalGalleryInput" accept="image/jpeg,image/jpg,image/png,image/webp" multiple class="d-none">
+            </label>
+        </div>
+        @endif
+    </div>
+    <div id="dpFinalPhotoAlert" class="alert d-none small py-2 mb-2"></div>
+    <div id="dpFinalPhotoProgress" class="progress d-none mb-2" style="height:6px;"><div class="progress-bar progress-bar-striped progress-bar-animated bg-warning" style="width:100%"></div></div>
+    <div id="dpFinalStagingWrap" class="border rounded-3 p-3 mb-3 bg-light d-none">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <div class="fw-bold small text-dark">Ready to Upload</div>
+            <button type="button" id="dpFinalUploadBtn" class="btn btn-dark btn-sm fw-semibold px-3">Upload Photos</button>
+        </div>
+        <div id="dpFinalStagingGrid" class="row g-2"></div>
+    </div>
+    <div id="dpFinalPhotoGrid" class="row g-2"></div>
+</div>
+@endif
+
 <!-- Store Pickup & Final Delivery Workflow Card -->
 <div class="dp-card p-3 mb-3" style="background: #FFF8E5; border-color: #FDE68A; border-left: 4px solid #FFC629;">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
@@ -77,7 +122,6 @@
                 @csrf
                 <button type="submit" class="btn btn-sm text-white fw-bold px-3" style="background-color:#16A34A;">Accept Request</button>
             </form>
-            <button type="button" class="btn btn-sm btn-outline-danger fw-semibold px-3" data-bs-toggle="modal" data-bs-target="#dpFinalDeclineModal">Decline Request</button>
             <span class="small text-muted">Requested at {{ $dpActivePickup->requested_at?->format('d M Y, H:i') }}</span>
         </div>
 
@@ -109,17 +153,175 @@
             </button>
         </form>
     @elseif($dpActivePickup && $dpActivePickup->status === \App\Models\BookingStorePickupRequest::STATUS_COLLECTED && $booking->booking_status === \App\Models\Booking::STATUS_ON_DELIVERY)
-        <form method="POST" action="{{ route('delivery-person.bookings.confirm-delivered', $booking) }}" class="d-flex flex-wrap gap-2 align-items-center">
+        <form method="POST" action="{{ route('delivery-person.bookings.confirm-delivered', $booking) }}" class="d-flex flex-wrap gap-2 align-items-center" id="dpConfirmDeliveredForm">
             @csrf
             <input type="text" name="proof_of_delivery_notes" class="form-control form-control-sm" style="max-width: 280px;" placeholder="Delivery confirmation / recipient note (optional)">
-            <button type="submit" class="btn btn-sm text-white fw-bold px-3" style="background-color:#16A34A;">
+            <button type="submit" id="dpConfirmDeliveredBtn" class="btn btn-sm text-white fw-bold px-3" style="background-color:#16A34A;" disabled>
                 <i class="mdi mdi-check-circle-outline me-1"></i>Confirm Delivered to Customer
             </button>
         </form>
+        <div class="small text-warning-emphasis mt-2" id="dpFinalPhotoReqHint">
+            <i class="mdi mdi-alert-circle-outline me-1"></i>At least one final delivery photo is required before completing delivery.
+        </div>
     @else
         <div class="small text-muted">Awaiting store pickup request from <strong>{{ $dpStore?->name ?? 'Assigned Store' }}</strong>.</div>
     @endif
 </div>
+
+@if(($dpActivePickup && $dpActivePickup->status === \App\Models\BookingStorePickupRequest::STATUS_COLLECTED && $booking->booking_status === \App\Models\Booking::STATUS_ON_DELIVERY) || $booking->booking_status === \App\Models\Booking::STATUS_COMPLETED)
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const idxUrl = "{{ route('delivery-person.bookings.final-delivery-photos.index', $booking) }}";
+    const storeUrl = "{{ route('delivery-person.bookings.final-delivery-photos.store', $booking) }}";
+    const delBase = "{{ url('delivery-person/bookings/' . $booking->id . '/final-delivery-photos') }}";
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+    const grid = document.getElementById('dpFinalPhotoGrid');
+    const countEl = document.getElementById('dpFinalPhotoCount');
+    const alertEl = document.getElementById('dpFinalPhotoAlert');
+    const progEl = document.getElementById('dpFinalPhotoProgress');
+    const confirmBtn = document.getElementById('dpConfirmDeliveredBtn');
+    const reqHint = document.getElementById('dpFinalPhotoReqHint');
+    let uploading = false;
+    let photoCount = 0;
+    let stagedFiles = [];
+
+    function renderStaged() {
+        const wrap = document.getElementById('dpFinalStagingWrap');
+        const sGrid = document.getElementById('dpFinalStagingGrid');
+        if (!stagedFiles.length) {
+            wrap.classList.add('d-none');
+            sGrid.innerHTML = '';
+            return;
+        }
+        wrap.classList.remove('d-none');
+        sGrid.innerHTML = stagedFiles.map((item, idx) => `
+            <div class="col-6 col-sm-4 col-md-3">
+                <div class="border rounded-3 p-2 bg-white h-100 d-flex flex-column">
+                    <img src="${item.preview}" class="img-fluid rounded-2 w-100 mb-2" style="height:110px;object-fit:cover;" alt="Preview">
+                    <div class="fw-semibold small text-truncate">${item.file.name}</div>
+                    <div class="text-muted mb-2" style="font-size:11px;">${Math.round(item.file.size / 1024)} KB</div>
+                    <input type="text" class="form-control form-control-sm mb-2 dp-staged-note" data-idx="${idx}" value="${item.note}" placeholder="Optional note...">
+                    <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-auto dp-remove-staged" data-idx="${idx}">Remove</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function stageFiles(files) {
+        if (!files || !files.length) return;
+        for (const f of files) {
+            stagedFiles.push({ file: f, preview: URL.createObjectURL(f), note: '' });
+        }
+        renderStaged();
+    }
+
+    function syncConfirmBtn() {
+        if (!confirmBtn) return;
+        const ok = photoCount >= 1 && !uploading;
+        confirmBtn.disabled = !ok;
+        if (reqHint) reqHint.classList.toggle('d-none', photoCount >= 1);
+    }
+
+    async function loadPhotos() {
+        try {
+            const res = await fetch(idxUrl, { headers: { 'Accept': 'application/json' } });
+            const d = await res.json();
+            if (!res.ok || !d.success) return;
+            photoCount = d.count || 0;
+            countEl.textContent = photoCount;
+            if (!d.photos.length) {
+                grid.innerHTML = '<div class="col-12 text-center text-muted small py-3">No final delivery photos uploaded yet.</div>';
+            } else {
+                grid.innerHTML = d.photos.map(p => `
+                    <div class="col-6 col-sm-4 col-md-3">
+                        <div class="border rounded-3 p-1 bg-white h-100 d-flex flex-column">
+                            <a href="${p.view_url}" target="_blank" class="d-block mb-1">
+                                <img src="${p.view_url}" class="img-fluid rounded-2 w-100" style="height:110px;object-fit:cover;" alt="Final delivery photo">
+                            </a>
+                            <div class="d-flex justify-content-between align-items-center px-1 mt-auto">
+                                <span class="text-truncate small text-muted" style="max-width:75%;">${p.original_filename}</span>
+                                ${p.can_delete ? `<button type="button" class="btn btn-link text-danger p-0 small dp-del-final-photo" data-id="${p.id}" title="Delete"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+            }
+            syncConfirmBtn();
+        } catch (e) {}
+    }
+
+    async function uploadStaged() {
+        if (!stagedFiles.length) return;
+        uploading = true;
+        syncConfirmBtn();
+        alertEl.classList.add('d-none');
+        progEl.classList.remove('d-none');
+        const fd = new FormData();
+        for (const item of stagedFiles) fd.append('photos[]', item.file);
+        const firstNote = stagedFiles.find(x => x.note.trim() !== '')?.note || '';
+        if (firstNote) fd.append('notes', firstNote);
+        try {
+            const res = await fetch(storeUrl, {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: fd
+            });
+            const d = await res.json();
+            if (!res.ok || !d.success) throw new Error(d.message || 'Upload failed.');
+            stagedFiles = [];
+            renderStaged();
+            await loadPhotos();
+        } catch (err) {
+            alertEl.className = 'alert alert-danger small py-2 mb-2';
+            alertEl.textContent = err.message;
+            alertEl.classList.remove('d-none');
+        } finally {
+            uploading = false;
+            progEl.classList.add('d-none');
+            syncConfirmBtn();
+        }
+    }
+
+    document.getElementById('dpFinalCameraInput')?.addEventListener('change', e => { stageFiles(e.target.files); e.target.value = ''; });
+    document.getElementById('dpFinalGalleryInput')?.addEventListener('change', e => { stageFiles(e.target.files); e.target.value = ''; });
+    document.getElementById('dpFinalUploadBtn')?.addEventListener('click', uploadStaged);
+
+    document.getElementById('dpFinalStagingGrid')?.addEventListener('input', e => {
+        const inp = e.target.closest('.dp-staged-note');
+        if (inp && stagedFiles[inp.dataset.idx]) stagedFiles[inp.dataset.idx].note = inp.value;
+    });
+
+    document.getElementById('dpFinalStagingGrid')?.addEventListener('click', e => {
+        const btn = e.target.closest('.dp-remove-staged');
+        if (!btn) return;
+        stagedFiles.splice(Number(btn.dataset.idx), 1);
+        renderStaged();
+    });
+
+    grid?.addEventListener('click', async e => {
+        const btn = e.target.closest('.dp-del-final-photo');
+        if (!btn) return;
+        btn.disabled = true;
+        try {
+            const res = await fetch(`${delBase}/${btn.dataset.id}`, {
+                method: 'DELETE',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+            });
+            const d = await res.json();
+            if (!res.ok || !d.success) throw new Error(d.message || 'Delete failed.');
+            await loadPhotos();
+        } catch (err) {
+            alertEl.className = 'alert alert-danger small py-2 mb-2';
+            alertEl.textContent = err.message;
+            alertEl.classList.remove('d-none');
+            btn.disabled = false;
+        }
+    });
+
+    loadPhotos();
+});
+</script>
+@endif
 
 <div class="row g-3">
     <div class="col-12 col-lg-6">

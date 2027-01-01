@@ -828,6 +828,27 @@
                             <span class="hide-menu">Booking OTP Settings</span>
                         </a>
                     </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.settings.customer-cancellation-fines*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.settings.customer-cancellation-fines') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.settings.customer-cancellation-fines*') ? 'active' : '' }}">
+                            <i data-feather="slash" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Customer Cancellation Fines</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.settings.delivery-no-show-fines*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.settings.delivery-no-show-fines') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.settings.delivery-no-show-fines*') ? 'active' : '' }}">
+                            <i data-feather="alert-triangle" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Delivery &amp; Collection Fines</span>
+                        </a>
+                    </li>
+                    <li class="sidebar-item {{ request()->routeIs('admin.delivery-no-show-incidents.*') ? 'active' : '' }}">
+                        <a href="{{ route('admin.delivery-no-show-incidents.index') }}"
+                            class="sidebar-link {{ request()->routeIs('admin.delivery-no-show-incidents.*') ? 'active' : '' }}">
+                            <i data-feather="clipboard" class="sidebar-icon" aria-hidden="true"></i>
+                            <span class="hide-menu">Delivery &amp; No-Show Incidents</span>
+                        </a>
+                    </li>
                     <li class="sidebar-item {{ request()->routeIs('admin.settings.dp-navigation*') ? 'active' : '' }}">
                         <a href="{{ route('admin.settings.dp-navigation') }}"
                             class="sidebar-link {{ request()->routeIs('admin.settings.dp-navigation*') ? 'active' : '' }}">

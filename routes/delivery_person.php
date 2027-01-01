@@ -21,10 +21,14 @@ Route::middleware(['auth:delivery_person', 'delivery_person.active'])->group(fun
     Route::get('dashboard', [DeliveryPersonDashboardController::class, 'dashboard'])->name('dashboard');
     Route::get('bookings', [DeliveryPersonDashboardController::class, 'bookings'])->name('bookings.index');
     Route::get('collections', [DeliveryPersonDashboardController::class, 'collections'])->name('collections.index');
+    Route::get('cancelled-bookings', [DeliveryPersonDashboardController::class, 'cancelledBookings'])->name('cancelled-bookings.index');
     Route::get('final-deliveries', [DeliveryPersonDashboardController::class, 'finalDeliveries'])->name('final-deliveries.index');
 
     Route::get('bookings/{booking}', [DeliveryPersonBookingController::class, 'show'])->name('bookings.show');
     Route::get('collection-jobs/{assignment}', [DeliveryPersonBookingController::class, 'showCollectionJob'])->name('collection-jobs.show');
+    Route::post('collection-jobs/{assignment}/arrive', [DeliveryPersonBookingController::class, 'markCollectionArrived'])->name('collection-jobs.arrive');
+    Route::post('collection-jobs/{assignment}/contact-attempt', [DeliveryPersonBookingController::class, 'recordCollectionContactAttempt'])->name('collection-jobs.contact-attempt');
+    Route::post('collection-jobs/{assignment}/customer-unavailable', [DeliveryPersonBookingController::class, 'reportCustomerUnavailable'])->name('collection-jobs.customer-unavailable');
     Route::get('final-delivery-jobs/{assignment}', [DeliveryPersonBookingController::class, 'showFinalDeliveryJob'])->name('final-delivery-jobs.show');
     Route::get('bookings/{booking}/edit', [DeliveryPersonBookingController::class, 'edit'])->name('bookings.edit');
     Route::put('bookings/{booking}', [DeliveryPersonBookingController::class, 'update'])->name('bookings.update');
@@ -45,6 +49,10 @@ Route::middleware(['auth:delivery_person', 'delivery_person.active'])->group(fun
     Route::post('bookings/{booking}/pickup-photos', [DeliveryPersonBookingController::class, 'pickupPhotosStore'])->name('bookings.pickup-photos.store');
     Route::delete('bookings/{booking}/pickup-photos/{photo}', [DeliveryPersonBookingController::class, 'pickupPhotosDestroy'])->name('bookings.pickup-photos.destroy');
     Route::get('bookings/{booking}/pickup-photos/{photo}/view', [DeliveryPersonBookingController::class, 'pickupPhotosView'])->name('bookings.pickup-photos.view');
+    Route::get('bookings/{booking}/final-delivery-photos', [DeliveryPersonBookingController::class, 'finalDeliveryPhotosIndex'])->name('bookings.final-delivery-photos.index');
+    Route::post('bookings/{booking}/final-delivery-photos', [DeliveryPersonBookingController::class, 'finalDeliveryPhotosStore'])->name('bookings.final-delivery-photos.store');
+    Route::delete('bookings/{booking}/final-delivery-photos/{photo}', [DeliveryPersonBookingController::class, 'finalDeliveryPhotosDestroy'])->name('bookings.final-delivery-photos.destroy');
+    Route::get('bookings/{booking}/final-delivery-photos/{photo}/view', [DeliveryPersonBookingController::class, 'finalDeliveryPhotosView'])->name('bookings.final-delivery-photos.view');
     Route::get('bookings/{booking}/store-location', [DeliveryPersonBookingController::class, 'storeLocation'])->name('bookings.store-location');
     Route::post('bookings/{booking}/mark-picked-up', [DeliveryPersonBookingController::class, 'markPickedUp'])->name('bookings.mark-picked-up');
     Route::post('bookings/{booking}/store-handover', [DeliveryPersonBookingController::class, 'requestStoreHandover'])->name('bookings.store-handover');

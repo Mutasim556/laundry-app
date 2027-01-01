@@ -19,12 +19,12 @@
             </div>
 
             <div class="d-flex flex-wrap gap-2 mt-2">
-                @if(!empty($elig['can_request_cancellation']))
+                @if(!empty($elig['can_request_cancellation']) && empty($cancelEligibility['allowed']))
                     <button type="button" class="btn btn-sm btn-outline-danger fw-semibold js-open-claim-modal" data-claim-type="cancellation_refund" data-title="Request Cancellation & Refund">
                         Request Cancellation
                     </button>
                 @endif
-                @if(!empty($elig['can_request_refund']))
+                @if(!empty($elig['can_request_refund']) && $booking->booking_status === \App\Models\Booking::STATUS_COMPLETED)
                     <button type="button" class="btn btn-sm fw-semibold text-dark js-open-claim-modal" style="background-color: #FFC629;" data-claim-type="cancellation_refund" data-title="Request Refund">
                         Request Refund
                     </button>

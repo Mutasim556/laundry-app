@@ -1024,4 +1024,346 @@ class DeliveryPersonBookingController extends Controller
             'google_maps_url' => $googleMapsUrl,
         ]);
     }
+
+    public function markCollectionArrived(Request $request, \Modules\Admin\Models\DeliveryAssignment $assignment): JsonResponse
+    {
+        $person = $this->person();
+        if ((int) $assignment->delivery_person_id !== (int) $person->id || $assignment->assignment_type !== 'customer_collection') {
+            abort(403, 'Unauthorized collection assignment.');
+        }
+
+        $booking = $assignment->booking;
+        if (! $booking || $booking->booking_status === Booking::STATUS_CANCELLED || $booking->collection_picked_up_at !== null) {
+            return response()->json(['success' => false, 'message' => 'Arrival cannot be recorded for this booking state.'], 422);
+        }
+
+        $arrivedLog = \App\Models\BookingAuditLog::where('booking_id', $booking->id)
+            ->where('action', 'collection_arrived')
+            ->latest('id')
+            ->first();
+
+        if (! $arrivedLog) {
+            \App\Models\BookingAuditLog::create([
+                'booking_id' => $booking->id,
+                'actor_type' => 'delivery_person',
+                'actor_id' => $person->id,
+                'actor_name' => $person->full_name ?? $person->first_name ?? 'Delivery Person',
+                'action' => 'collection_arrived',
+                'summary' => "Delivery Person marked arrived for Collection assignment #{$assignment->id}.",
+                'changes' => [
+                    'assignment_id' => $assignment->id,
+                    'lat' => $request->input('latitude'),
+                    'lng' => $request->input('longitude'),
+                    'accuracy' => $request->input('accuracy'),
+                ],
+                'ip_address' => $request->ip(),
+            ]);
+            $arrivedAt = now()->toIso8601String();
+        } else {
+            $arrivedAt = $arrivedLog->created_at?->toIso8601String();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Arrival recorded.',
+            'arrived_at' => $arrivedAt,
+        ]);
+    }
+
+    public function recordCollectionContactAttempt(Request $request, \Modules\Admin\Models\DeliveryAssignment $assignment): JsonResponse
+    {
+        $person = $this->person();
+        if ((int) $assignment->delivery_person_id !== (int) $person->id || $assignment->assignment_type !== 'customer_collection') {
+            abort(403, 'Unauthorized collection assignment.');
+        }
+
+        $arrivedLog = \App\Models\BookingAuditLog::where('booking_id', $assignment->booking_id)
+            ->where('action', 'collection_arrived')
+            ->latest('id')
+            ->first();
+
+        if (! $arrivedLog) {
+            return response()->json(['success' => false, 'message' => 'Mark your arrival first.'], 422);
+        }
+
+        $validated = $request->validate([
+            'method' => ['required', 'string', 'in:Phone Call,SMS,Other'],
+            'outcome' => ['required', 'string', 'max:80'],
+            'note' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        \App\Models\BookingAuditLog::create([
+            'booking_id' => $assignment->booking_id,
+            'actor_type' => 'delivery_person',
+            'actor_id' => $person->id,
+            'actor_name' => $person->full_name ?? $person->first_name ?? 'Delivery Person',
+            'action' => 'collection_contact_attempt',
+            'summary' => "Contact attempt ({$validated['method']} — {$validated['outcome']}).",
+            'changes' => [
+                'assignment_id' => $assignment->id,
+                'method' => $validated['method'],
+                'outcome' => $validated['outcome'],
+                'note' => $validated['note'] ?? null,
+            ],
+            'ip_address' => $request->ip(),
+        ]);
+
+        $attemptsCount = \App\Models\BookingAuditLog::where('booking_id', $assignment->booking_id)
+            ->where('action', 'collection_contact_attempt')
+            ->count();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Contact attempt recorded.',
+            'attempts_count' => $attemptsCount,
+        ]);
+    }
+
+    public function reportCustomerUnavailable(Request $request, \Modules\Admin\Models\DeliveryAssignment $assignment): JsonResponse
+    {
+        $person = $this->person();
+        if ((int) $assignment->delivery_person_id !== (int) $person->id || $assignment->assignment_type !== 'customer_collection') {
+            abort(403, 'Unauthorized collection assignment.');
+        }
+
+        $booking = $assignment->booking;
+        if (! $booking || $booking->booking_status === Booking::STATUS_CANCELLED || $booking->collection_picked_up_at !== null) {
+            return response()->json(['success' => false, 'message' => 'Cannot report unavailable for this booking state.'], 422);
+        }
+
+        $arrivedLog = \App\Models\BookingAuditLog::where('booking_id', $booking->id)
+            ->where('action', 'collection_arrived')
+            ->latest('id')
+            ->first();
+
+        if (! $arrivedLog) {
+            return response()->json(['success' => false, 'message' => 'Mark your arrival first.'], 422);
+        }
+
+        $fineService = app(\App\Services\DeliveryNoShowFineService::class);
+        $requiredWait = $fineService->getWaitingMinutes();
+        $requiredContacts = $fineService->getMinContactAttempts();
+
+        $arrivedAt = $arrivedLog->created_at ?? now();
+        $waitedMinutes = (int) $arrivedAt->diffInMinutes(now());
+        if ($waitedMinutes < $requiredWait) {
+            $rem = $requiredWait - $waitedMinutes;
+            return response()->json(['success' => false, 'message' => "Wait {$rem} more minute(s) before reporting Customer Not Available."], 422);
+        }
+
+        $attemptsCount = \App\Models\BookingAuditLog::where('booking_id', $booking->id)
+            ->where('action', 'collection_contact_attempt')
+            ->count();
+        if ($attemptsCount < $requiredContacts) {
+            $remC = $requiredContacts - $attemptsCount;
+            return response()->json(['success' => false, 'message' => "Record {$remC} more contact attempt(s) first."], 422);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:120'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $existing = \App\Models\OperationalFineIncident::where('booking_id', $booking->id)
+            ->where('assignment_id', $assignment->id)
+            ->where('fine_type', \App\Models\OperationalFineIncident::FINE_CUST_MISSED_COLLECTION)
+            ->whereIn('status', [\App\Models\OperationalFineIncident::STATUS_REPORTED, \App\Models\OperationalFineIncident::STATUS_UNDER_REVIEW])
+            ->first();
+
+        if ($existing) {
+            return response()->json([
+                'success' => true,
+                'message' => 'No-show report already submitted for Admin review.',
+                'incident_reference' => $existing->incident_reference,
+            ]);
+        }
+
+        $incident = $fineService->recordIncident([
+            'booking_id' => $booking->id,
+            'assignment_id' => $assignment->id,
+            'delivery_person_id' => $person->id,
+            'user_id' => $booking->user_id,
+            'job_type' => \App\Models\OperationalFineIncident::JOB_COLLECTION,
+            'fine_type' => \App\Models\OperationalFineIncident::FINE_CUST_MISSED_COLLECTION,
+            'responsible_party' => \App\Models\OperationalFineIncident::PARTY_CUSTOMER,
+            'arrived_at' => $arrivedAt,
+            'contact_attempts_count' => $attemptsCount,
+            'waited_minutes' => $waitedMinutes,
+            'reason' => $validated['reason'],
+            'evidence' => [
+                'notes' => $validated['notes'] ?? null,
+                'attempts' => $state['attempts'] ?? [],
+                'gps' => ['lat' => $state['lat'] ?? null, 'lng' => $state['lng'] ?? null, 'accuracy' => $state['accuracy'] ?? null],
+            ],
+            'reported_by_id' => $person->id,
+            'reported_by_type' => 'delivery_person',
+            'idempotency_key' => "noshow:{$assignment->id}:" . $arrivedAt->timestamp,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Customer Not Available report submitted for Admin review.',
+            'incident_reference' => $incident->incident_reference,
+        ]);
+    }
+
+    public function finalDeliveryPhotosIndex(Booking $booking): JsonResponse
+    {
+        $person = $this->person();
+        $ctx = $this->authorizeBookingContext($booking);
+        $assignment = $ctx['final_assignment'];
+        if (! $assignment || (int) $assignment->delivery_person_id !== (int) $person->id) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        $photos = \App\Models\BookingFinalDeliveryPhoto::query()
+            ->where('booking_id', $booking->id)
+            ->where('delivery_assignment_id', $assignment->id)
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'original_filename' => $p->original_filename,
+                'file_size' => $p->file_size,
+                'notes' => $p->notes,
+                'created_at' => $p->created_at?->format('d M Y, H:i'),
+                'view_url' => route('delivery-person.bookings.final-delivery-photos.view', [$booking, $p]),
+                'can_delete' => $booking->booking_status !== Booking::STATUS_COMPLETED,
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'photos' => $photos,
+            'count' => $photos->count(),
+        ]);
+    }
+
+    public function finalDeliveryPhotosStore(Request $request, Booking $booking): JsonResponse
+    {
+        $person = $this->person();
+        $ctx = $this->authorizeBookingContext($booking);
+        $assignment = $ctx['final_assignment'];
+        if (! $assignment || (int) $assignment->delivery_person_id !== (int) $person->id) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        if ($booking->booking_status !== Booking::STATUS_ON_DELIVERY || in_array($assignment->status, [
+            \Modules\Admin\Models\DeliveryAssignment::STATUS_CANCELLED,
+            \Modules\Admin\Models\DeliveryAssignment::STATUS_FAILED,
+            \Modules\Admin\Models\DeliveryAssignment::STATUS_COMPLETED,
+        ], true)) {
+            return response()->json(['success' => false, 'message' => 'Final delivery photos can only be uploaded after confirming store pickup and before completing delivery.'], 422);
+        }
+
+        $request->validate([
+            'photos' => ['required', 'array', 'min:1', 'max:10'],
+            'photos.*' => ['required', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $existingCount = \App\Models\BookingFinalDeliveryPhoto::where('booking_id', $booking->id)->count();
+        $files = $request->file('photos', []);
+        if (($existingCount + count($files)) > 10) {
+            return response()->json(['success' => false, 'message' => 'Maximum 10 final delivery photos allowed per booking.'], 422);
+        }
+
+        $created = [];
+        foreach ($files as $file) {
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+            $filename = \Illuminate\Support\Str::uuid() . ".{$ext}";
+            $path = "final-delivery-photos/{$booking->id}/{$filename}";
+            $sourcePath = $file->getRealPath() ?: $file->getPathname();
+            \Illuminate\Support\Facades\Storage::disk('local')->put($path, file_get_contents($sourcePath));
+
+            $photo = \App\Models\BookingFinalDeliveryPhoto::create([
+                'booking_id' => $booking->id,
+                'delivery_assignment_id' => $assignment->id,
+                'delivery_person_id' => $person->id,
+                'disk' => 'local',
+                'file_path' => $path,
+                'original_filename' => $file->getClientOriginalName(),
+                'mime_type' => $file->getMimeType() ?: 'image/jpeg',
+                'file_size' => $file->getSize(),
+                'notes' => $request->input('notes'),
+            ]);
+
+            \App\Models\BookingAuditLog::create([
+                'booking_id' => $booking->id,
+                'actor_type' => 'delivery_person',
+                'actor_id' => $person->id,
+                'action' => 'final_delivery_photo_uploaded',
+                'summary' => "Uploaded final delivery photo #{$photo->id}",
+                'metadata' => [
+                    'booking_id' => $booking->id,
+                    'delivery_assignment_id' => $assignment->id,
+                    'delivery_person_id' => $person->id,
+                    'photo_id' => $photo->id,
+                    'timestamp' => now()->toIso8601String(),
+                ],
+                'ip_address' => $request->ip(),
+            ]);
+
+            $created[] = $photo;
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => count($created) . ' final delivery photo(s) uploaded.',
+        ]);
+    }
+
+    public function finalDeliveryPhotosDestroy(Request $request, Booking $booking, \App\Models\BookingFinalDeliveryPhoto $photo): JsonResponse
+    {
+        $person = $this->person();
+        $ctx = $this->authorizeBookingContext($booking);
+        $assignment = $ctx['final_assignment'];
+        if (! $assignment || (int) $photo->booking_id !== (int) $booking->id || (int) $photo->delivery_assignment_id !== (int) $assignment->id || (int) $photo->delivery_person_id !== (int) $person->id) {
+            return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
+        }
+
+        if ($booking->booking_status === Booking::STATUS_COMPLETED) {
+            return response()->json(['success' => false, 'message' => 'Photos cannot be deleted after delivery completion.'], 422);
+        }
+
+        \Illuminate\Support\Facades\Storage::disk($photo->disk ?: 'local')->delete($photo->file_path);
+        $photoId = $photo->id;
+        $photo->delete();
+
+        \App\Models\BookingAuditLog::create([
+            'booking_id' => $booking->id,
+            'actor_type' => 'delivery_person',
+            'actor_id' => $person->id,
+            'action' => 'final_delivery_photo_deleted',
+            'summary' => "Deleted final delivery photo #{$photoId}",
+            'metadata' => [
+                'booking_id' => $booking->id,
+                'delivery_assignment_id' => $assignment->id,
+                'delivery_person_id' => $person->id,
+                'photo_id' => $photoId,
+                'timestamp' => now()->toIso8601String(),
+            ],
+            'ip_address' => $request->ip(),
+        ]);
+
+        return response()->json(['success' => true, 'message' => 'Photo deleted.']);
+    }
+
+    public function finalDeliveryPhotosView(Booking $booking, \App\Models\BookingFinalDeliveryPhoto $photo)
+    {
+        $person = $this->person();
+        $ctx = $this->authorizeBookingContext($booking);
+        if (! $ctx['is_final_assignee'] || (int) $photo->booking_id !== (int) $booking->id) {
+            abort(403);
+        }
+
+        $disk = $photo->disk ?: 'local';
+        if (! \Illuminate\Support\Facades\Storage::disk($disk)->exists($photo->file_path)) {
+            abort(404);
+        }
+
+        return response(\Illuminate\Support\Facades\Storage::disk($disk)->get($photo->file_path), 200, [
+            'Content-Type' => $photo->mime_type ?: 'image/jpeg',
+            'Cache-Control' => 'private, max-age=3600',
+        ]);
+    }
 }

@@ -82,6 +82,7 @@
                         @endif
                     </div>
 
+                    @if(!request()->routeIs('delivery-person.cancelled-bookings.*'))
                     @if($isCol && $booking)
                         <div class="small mb-2 text-muted">
                             <strong>Collection OTP:</strong>
@@ -97,8 +98,10 @@
                             <span class="text-dark fw-semibold">{{ $jobStatus['pickup_request_label'] }}</span>
                         </div>
                     @endif
+                    @endif
                 </div>
 
+                @if(!request()->routeIs('delivery-person.cancelled-bookings.*'))
                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-2 border-top">
                     <span class="badge rounded-pill px-2 py-1" style="{{ $jobStatus['badge_style'] }}">
                         {{ $jobStatus['label'] }}
@@ -110,6 +113,7 @@
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
                     </a>
                 </div>
+                @endif
             </div>
         </div>
     @empty

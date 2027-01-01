@@ -30,20 +30,15 @@ class BookingCancellationService
             ];
         }
 
-        $hasCollectionAssignment = $booking->deliveryAssignments()
-            ->where('assignment_type', 'customer_collection')
-            ->exists();
-
-        if ($hasCollectionAssignment) {
+        if ($booking->collection_picked_up_at !== null) {
             return [
                 'allowed' => false,
-                'code' => 'delivery_person_assigned',
-                'reason' => 'You can no longer cancel this booking because a Delivery Person has been assigned. Please contact support.',
+                'code' => 'already_picked_up',
+                'reason' => 'Your laundry has already been collected. Please request cancellation for Admin review.',
             ];
         }
 
         $blockedStages = [
-            Booking::STATUS_DELIVERY_MAN_ASSIGNED,
             Booking::STATUS_DELIVERY_MAN_PICKED_UP,
             Booking::STATUS_STORE_RECEIVED,
             Booking::STATUS_STORE_PROCESSING,
@@ -56,7 +51,7 @@ class BookingCancellationService
             return [
                 'allowed' => false,
                 'code' => 'operational_stage_started',
-                'reason' => 'Cancellation is unavailable because operational processing has already started. Please contact support.',
+                'reason' => 'Your laundry has already been collected. Please request cancellation for Admin review.',
             ];
         }
 
@@ -112,18 +107,48 @@ class BookingCancellationService
             $oldStatus = $locked->booking_status;
             $fullReason = $notes ? trim($reason) . ' — ' . trim($notes) : trim($reason);
 
+            $fineService = app(CustomerCancellationFineService::class);
+            $preview = $fineService->previewFine($locked);
+            $fineMinor = (int) $preview['applicable_fine_minor'];
+            $settlement = ['retained_minor' => 0, 'released_minor' => 0, 'unpaid_minor' => 0];
+
             $locked->booking_status = Booking::STATUS_CANCELLED;
             $locked->cancelled_at = now();
             $locked->cancellation_reason = $fullReason;
             $locked->version = ((int) $locked->version) + 1;
             $locked->save();
 
-            if ((int) $locked->wallet_allocated_minor > 0 && empty($locked->store_id)) {
-                app(CustomerWalletService::class)->releaseBookingReservation(
-                    $locked,
-                    'Booking cancelled by customer before store assignment'
-                );
+            if ((int) $locked->wallet_allocated_minor > 0) {
+                if ($fineMinor > 0) {
+                    $settlement = $fineService->settleFineAndWallet($locked, $fineMinor, $reason);
+                } else {
+                    $tx = app(CustomerWalletService::class)->releaseBookingReservation(
+                        $locked,
+                        'Booking cancelled by customer before physical pickup'
+                    );
+                    $settlement['released_minor'] = $tx ? (int) $tx->amount_minor : 0;
+                }
+            } else {
+                $settlement['unpaid_minor'] = $fineMinor;
             }
+
+            \App\Models\CustomerCancellationRequest::create([
+                'booking_id' => $locked->id,
+                'user_id' => $userId ?? $locked->user_id,
+                'request_type' => \App\Models\CustomerCancellationRequest::TYPE_DIRECT,
+                'status' => \App\Models\CustomerCancellationRequest::STATUS_COMPLETED,
+                'fine_stage' => $preview['fine_stage'],
+                'fine_configured_minor' => $preview['fine_configured_minor'],
+                'fine_applied_minor' => $fineMinor,
+                'wallet_released_minor' => $settlement['released_minor'],
+                'unpaid_fine_minor' => $settlement['unpaid_minor'],
+                'currency' => $preview['currency'],
+                'reason' => $reason,
+                'description' => $notes,
+                'booking_status_at_request' => $oldStatus,
+                'financial_snapshot' => $preview,
+                'settled_at' => now(),
+            ]);
 
             BookingAuditLog::create([
                 'booking_id' => $locked->id,

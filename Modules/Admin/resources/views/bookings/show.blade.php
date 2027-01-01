@@ -812,6 +812,27 @@
         </div>
     @endif
 
+    {{-- Delivery & No-Show Incidents (Booking-Specific) --}}
+    <div class="bk-card p-3 p-md-4 mb-3" id="adminBookingIncidentsCard">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div>
+                <h6 class="fw-bold mb-0" style="color: #171717;">Delivery &amp; No-Show Incidents</h6>
+                <div class="small text-muted">Collection and Final Delivery incidents for {{ $booking->reference }}.</div>
+            </div>
+            <button type="button" id="refreshBookingIncidentsBtn" class="btn btn-outline-dark btn-sm rounded-pill px-3">↻ Refresh</button>
+        </div>
+
+        <div class="row g-2 mb-3">
+            <div class="col-6 col-md-3"><div class="p-2 px-3 rounded-3 bg-light border small"><div class="text-muted">Total Incidents</div><div class="fw-bold fs-6" id="bkIncTotal">—</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 px-3 rounded-3 bg-light border small"><div class="text-muted">Pending Review</div><div class="fw-bold fs-6 text-warning" id="bkIncPending">—</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 px-3 rounded-3 bg-light border small"><div class="text-muted">Approved Fines</div><div class="fw-bold fs-6 text-danger" id="bkIncApproved">—</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 px-3 rounded-3 bg-light border small"><div class="text-muted">Collected Fines</div><div class="fw-bold fs-6 text-success" id="bkIncCollected">—</div></div></div>
+        </div>
+
+        <div id="bkIncAlert" class="alert d-none small py-2 mb-3"></div>
+        <div id="bkIncContainer" class="small text-muted">Loading incidents...</div>
+    </div>
+
     @if($booking->booking_status === \App\Models\Booking::STATUS_CANCELLED)
         <div class="alert alert-danger rounded-4 py-2 px-3 mb-3">
             <div class="fw-bold small">Booking Cancelled</div>
@@ -2003,6 +2024,247 @@
         </div>
     @endif
 
+    @php
+        $latestCancelReq = $booking->cancellationRequests->first();
+    @endphp
+    @if($latestCancelReq)
+        <div class="bk-card p-3 p-md-4 mb-3" style="border-left: 4px solid #EF4444 !important;">
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                <h6 class="fw-bold mb-0" style="color: #171717;">Cancellation Financial Settlement</h6>
+                <span class="badge {{ $latestCancelReq->status === 'pending_review' ? 'bg-warning text-dark' : ($latestCancelReq->status === 'approved' || $latestCancelReq->status === 'completed' ? 'bg-success' : 'bg-secondary') }}">
+                    {{ ucfirst(str_replace('_', ' ', $latestCancelReq->status)) }}
+                </span>
+            </div>
+            @php
+                $fineAssessedMinor = (int) $latestCancelReq->fine_applied_minor;
+                $walletReleasedMinor = (int) $latestCancelReq->wallet_released_minor;
+                $unpaidFineMinor = (int) $latestCancelReq->unpaid_fine_minor;
+                $fineCollectedMinor = max(0, $fineAssessedMinor - $unpaidFineMinor);
+            @endphp
+            <div class="row g-2 small mb-2">
+                <div class="col-md-4"><strong>Source:</strong> {{ $latestCancelReq->request_type === 'direct_cancellation' ? 'Customer Automatic' : 'Customer Request' }}</div>
+                <div class="col-md-4"><strong>Reason:</strong> {{ $latestCancelReq->reason }}</div>
+                <div class="col-md-4"><strong>Fine Stage:</strong> {{ ucfirst(str_replace('_', ' ', $latestCancelReq->fine_stage)) }}</div>
+                <div class="col-md-4"><strong>Fine Assessed:</strong> {{ $latestCancelReq->currency }} {{ number_format($fineAssessedMinor / 100, 2) }}</div>
+                <div class="col-md-4"><strong>Fine Collected:</strong> <span class="text-danger fw-semibold">{{ $latestCancelReq->currency }} {{ number_format($fineCollectedMinor / 100, 2) }}</span></div>
+                <div class="col-md-4"><strong>Admin Fine Income:</strong> <span class="text-success fw-semibold">{{ $latestCancelReq->currency }} {{ number_format($fineCollectedMinor / 100, 2) }}</span></div>
+                <div class="col-md-4"><strong>Wallet Released:</strong> {{ $latestCancelReq->currency }} {{ number_format($walletReleasedMinor / 100, 2) }}</div>
+                <div class="col-md-4"><strong>Unpaid Fine:</strong> {{ $latestCancelReq->currency }} {{ number_format($unpaidFineMinor / 100, 2) }}</div>
+                <div class="col-md-4"><strong>Requested At:</strong> {{ $latestCancelReq->created_at?->format('d M Y, H:i') }}</div>
+            </div>
+            @if($latestCancelReq->status === 'pending_review')
+                <div class="d-flex gap-2 mt-2">
+                    <button type="button" class="btn btn-success btn-sm" onclick="handleAdminCancelReq('approve', {{ $latestCancelReq->id }})">Approve Cancellation</button>
+                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="handleAdminCancelReq('reject', {{ $latestCancelReq->id }})">Reject Cancellation</button>
+                </div>
+                <script>
+                async function handleAdminCancelReq(action, id) {
+                    const isReject = action === 'reject';
+                    const result = await Swal.fire({
+                        title: isReject ? 'Reject Cancellation Request' : 'Approve Cancellation Request',
+                        input: 'textarea',
+                        inputLabel: isReject ? 'Rejection reason (required)' : 'Optional admin notes',
+                        inputPlaceholder: isReject ? 'Enter rejection reason (min 3 characters)...' : 'Enter optional admin notes...',
+                        showCancelButton: true,
+                        confirmButtonText: isReject ? 'Reject' : 'Approve',
+                        confirmButtonColor: isReject ? '#dc3545' : '#198754',
+                        inputValidator: (value) => {
+                            if (isReject && (!value || value.trim().length < 3)) {
+                                return 'Please enter a rejection reason (at least 3 characters).';
+                            }
+                        }
+                    });
+                    if (!result.isConfirmed) return;
+                    const notes = result.value || '';
+                    const res = await fetch(`/admin/cancellation-requests/${id}/${action}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '' },
+                        body: JSON.stringify({ admin_notes: notes })
+                    });
+                    const d = await res.json();
+                    await Swal.fire({
+                        icon: d.success ? 'success' : 'error',
+                        title: d.success ? 'Done' : 'Error',
+                        text: d.message || 'Done'
+                    });
+                    if (d.success) window.location.reload();
+                }
+                </script>
+            @endif
+        </div>
+    @endif
+
+    {{-- Incident Details Modal --}}
+    <div class="modal fade" id="bkIncidentDetailsModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow-lg rounded-4">
+                <div class="modal-header border-bottom" style="background:#FFF8E5;">
+                    <h5 class="modal-title fw-bold mb-0">Incident Details</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="bkIncidentDetailsBody"></div>
+                <div class="modal-footer border-top">
+                    <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const incUrl = "{{ route('admin.bookings.incidents', $booking) }}";
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const container = document.getElementById('bkIncContainer');
+        const alertBox = document.getElementById('bkIncAlert');
+        let cachedIncidents = [];
+
+        async function loadBookingIncidents() {
+            try {
+                const res = await fetch(incUrl, { headers: { 'Accept': 'application/json' } });
+                const d = await res.json();
+                if (!res.ok || !d.success) throw new Error('Failed to load incidents.');
+
+                document.getElementById('bkIncTotal').textContent = d.kpis.total;
+                document.getElementById('bkIncPending').textContent = d.kpis.pending;
+                document.getElementById('bkIncApproved').textContent = `${d.currency} ${d.kpis.approved_formatted}`;
+                document.getElementById('bkIncCollected').textContent = `${d.currency} ${d.kpis.collected_formatted}`;
+
+                cachedIncidents = [...d.collection, ...d.final_delivery];
+                if (!cachedIncidents.length) {
+                    container.innerHTML = '<div class="text-center text-muted py-3">No Delivery or No-Show incidents have been reported for this booking.</div>';
+                    return;
+                }
+
+                const renderGroup = (title, rows) => {
+                    if (!rows.length) return '';
+                    return `
+                        <h6 class="fw-bold small text-uppercase text-muted mt-3 mb-2">${title}</h6>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Reference</th>
+                                        <th>Type</th>
+                                        <th>Party</th>
+                                        <th>Delivery Person</th>
+                                        <th class="text-end">Assessed</th>
+                                        <th class="text-end">Collected</th>
+                                        <th>Status</th>
+                                        <th class="text-end">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${rows.map(r => `
+                                        <tr>
+                                            <td class="fw-semibold">${r.incident_reference}</td>
+                                            <td>${r.fine_type_label}</td>
+                                            <td>${r.responsible_party}</td>
+                                            <td>${r.delivery_person_name}</td>
+                                            <td class="text-end">${r.currency} ${r.assessed_formatted}</td>
+                                            <td class="text-end fw-semibold text-success">${r.currency} ${r.collected_formatted}</td>
+                                            <td><span class="badge bg-light text-dark border">${r.status_label}</span>${r.rescheduling_only ? ' <span class="badge bg-info text-dark">No Customer Fine — Rescheduling Only</span>' : ''}</td>
+                                            <td class="text-end">
+                                                <div class="d-inline-flex gap-1">
+                                                    <button type="button" class="btn btn-outline-dark btn-sm bk-view-inc-btn" data-id="${r.id}">View Details</button>
+                                                    ${r.can_approve_fine ? `<button type="button" class="btn btn-success btn-sm bk-act-inc-btn" data-act="approve" data-id="${r.id}">Approve Fine</button>` : ''}
+                                                    ${r.can_reject ? `<button type="button" class="btn btn-outline-danger btn-sm bk-act-inc-btn" data-act="reject" data-id="${r.id}">Reject</button>` : ''}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `;
+                };
+
+                container.innerHTML = renderGroup('Collection Incidents', d.collection) + renderGroup('Final Delivery Incidents', d.final_delivery);
+            } catch (e) {
+                container.innerHTML = '<div class="text-danger small py-2">Unable to load booking incidents.</div>';
+            }
+        }
+
+        document.addEventListener('click', async function (e) {
+            const viewBtn = e.target.closest('.bk-view-inc-btn');
+            if (viewBtn) {
+                const inc = cachedIncidents.find(x => String(x.id) === String(viewBtn.dataset.id));
+                if (!inc) return;
+                document.getElementById('bkIncidentDetailsBody').innerHTML = `
+                    <div class="row g-2 small">
+                        <div class="col-md-4"><strong>Incident Ref:</strong> ${inc.incident_reference}</div>
+                        <div class="col-md-4"><strong>Type:</strong> ${inc.fine_type_label}</div>
+                        <div class="col-md-4"><strong>Status:</strong> ${inc.status_label}</div>
+                        <div class="col-md-4"><strong>Arrived At:</strong> ${inc.arrived_at}</div>
+                        <div class="col-md-4"><strong>Waited:</strong> ${inc.waited_minutes} min</div>
+                        <div class="col-md-4"><strong>Contact Attempts:</strong> ${inc.contact_attempts_count}</div>
+                        <div class="col-12"><strong>Reason:</strong> ${inc.reason}</div>
+                        ${inc.admin_notes ? `<div class="col-12"><strong>Admin Notes:</strong> ${inc.admin_notes}</div>` : ''}
+                    </div>
+                `;
+                const mEl = document.getElementById('bkIncidentDetailsModal');
+                if (window.bootstrap && window.bootstrap.Modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(mEl).show();
+                } else if (window.jQuery) {
+                    window.jQuery(mEl).modal('show');
+                }
+                return;
+            }
+
+            const actBtn = e.target.closest('.bk-act-inc-btn');
+            if (actBtn) {
+                const act = actBtn.dataset.act;
+                const id = actBtn.dataset.id;
+                const isReject = act === 'reject';
+                const result = await Swal.fire({
+                    title: isReject ? 'Reject Incident' : 'Approve Fine',
+                    input: 'textarea',
+                    inputLabel: isReject ? 'Rejection reason (required)' : 'Optional admin notes',
+                    inputPlaceholder: isReject ? 'Enter rejection reason (min 3 characters)...' : 'Enter optional admin notes...',
+                    showCancelButton: true,
+                    confirmButtonText: isReject ? 'Reject' : 'Approve Fine',
+                    confirmButtonColor: isReject ? '#dc3545' : '#198754',
+                    inputValidator: (value) => {
+                        if (isReject && (!value || value.trim().length < 3)) {
+                            return 'Please enter a rejection reason (at least 3 characters).';
+                        }
+                    }
+                });
+                if (!result.isConfirmed) return;
+                const notes = result.value || '';
+                actBtn.disabled = true;
+                alertBox.classList.add('d-none');
+                try {
+                    const res = await fetch(`/admin/delivery-no-show-incidents/${id}/${act}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                        body: JSON.stringify({ admin_notes: notes || '', authorize_wallet_debit: true })
+                    });
+                    const d = await res.json();
+                    if (!res.ok || !d.success) throw new Error(d.message || 'Action failed.');
+                    await Swal.fire({
+                        icon: 'success',
+                        title: 'Done',
+                        text: d.message
+                    });
+                    if (d.booking_cancelled) {
+                        window.location.reload();
+                        return;
+                    }
+                    loadBookingIncidents();
+                } catch (err) {
+                    alertBox.className = 'alert alert-danger small py-2 mb-3';
+                    alertBox.textContent = err.message;
+                    alertBox.classList.remove('d-none');
+                    actBtn.disabled = false;
+                }
+            }
+        });
+
+        document.getElementById('refreshBookingIncidentsBtn')?.addEventListener('click', loadBookingIncidents);
+        loadBookingIncidents();
+    });
+    </script>
+
     <!-- Read-Only Audit History -->
     <div class="bk-card p-3 p-md-4">
         <h6 class="fw-bold mb-3" style="color: #171717;">Read-Only Audit History</h6>
@@ -2038,29 +2300,95 @@
 @can('cancel-bookings', 'admin')
     @if(!$isTerminal)
         <div class="modal fade" id="cancelShowBookingModal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered">
-                <form method="POST" action="{{ route('admin.bookings.cancel', $booking) }}">
+            <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+                <form method="POST" action="{{ route('admin.bookings.cancel', $booking) }}" id="adminCancelBookingForm">
                     @csrf
-                    <div class="modal-content rounded-4">
-                        <div class="modal-header">
-                            <h5 class="modal-title fw-bold">Cancel Booking {{ $booking->reference }}</h5>
+                    <div class="modal-content rounded-4 border-0 shadow-lg">
+                        <div class="modal-header border-bottom" style="background:#FFF8E5;">
+                            <div>
+                                <h5 class="modal-title fw-bold mb-0">Cancel Booking {{ $booking->reference }}</h5>
+                                <div class="small text-muted">Review cancellation source, stage eligibility, and financial impact before confirming.</div>
+                            </div>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
-                        <div class="modal-body">
-                            <p class="small text-muted">The booking and payment records will be preserved. The customer will be notified by email.</p>
-                            <div class="mb-3">
-                                <label class="form-label fw-semibold">Cancellation Reason <span class="text-danger">*</span></label>
-                                <textarea name="cancellation_reason" class="form-control" rows="3" required minlength="3"></textarea>
+                        <div class="modal-body" style="max-height: calc(90vh - 150px); overflow-y: auto;">
+                            <div id="adminCancelPreviewBox" class="mb-3">
+                                <div class="text-center py-3 text-muted small">
+                                    <div class="spinner-border spinner-border-sm me-1"></div> Loading cancellation &amp; fine preview...
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label fw-semibold small">Cancellation Reason <span class="text-danger">*</span></label>
+                                <textarea name="cancellation_reason" id="adminCancelReasonInput" class="form-control form-control-sm" rows="3" required minlength="3" placeholder="Enter reason for cancellation..."></textarea>
                             </div>
                         </div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-light" data-bs-dismiss="modal">Close</button>
-                            <button type="submit" class="btn btn-danger">Confirm Cancellation</button>
+                        <div class="modal-footer border-top">
+                            <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Close</button>
+                            <button type="submit" class="btn btn-danger btn-sm fw-semibold">Confirm Cancellation</button>
                         </div>
                     </div>
                 </form>
             </div>
         </div>
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const modalEl = document.getElementById('cancelShowBookingModal');
+            if (!modalEl) return;
+            modalEl.addEventListener('show.bs.modal', async function () {
+                const box = document.getElementById('adminCancelPreviewBox');
+                const reasonEl = document.getElementById('adminCancelReasonInput');
+                box.innerHTML = '<div class="text-center py-3 text-muted small"><div class="spinner-border spinner-border-sm me-1"></div> Loading cancellation &amp; fine preview...</div>';
+                try {
+                    const res = await fetch("{{ route('admin.bookings.cancellation-preview', $booking) }}", { headers: { 'Accept': 'application/json' } });
+                    const d = await res.json();
+                    if (!res.ok || !d.success) throw new Error('Failed to load preview.');
+                    const p = d.preview;
+                    const curr = p.currency || 'GBP';
+                    const fmt = (m) => `${curr} ${(m / 100).toFixed(2)}`;
+                    const isCustReq = d.cancellation_source === 'customer_requested';
+                    if (isCustReq && d.customer_request && !reasonEl.value.trim()) {
+                        reasonEl.value = d.customer_request.reason + (d.customer_request.description ? ' — ' + d.customer_request.description : '');
+                    }
+                    box.innerHTML = `
+                        <div class="row g-2 small mb-3">
+                            <div class="col-md-6">
+                                <div class="p-2 px-3 rounded-3 bg-light border h-100">
+                                    <div class="text-muted fw-semibold text-uppercase mb-1" style="font-size:11px;">Booking Information</div>
+                                    <div><strong>Customer:</strong> ${d.customer_name}</div>
+                                    <div><strong>Current Stage:</strong> ${d.booking_status}</div>
+                                    <div><strong>Store Assigned:</strong> ${d.has_store_assignment ? 'Yes' : 'No'}</div>
+                                    <div><strong>Current Collection:</strong> ${d.current_collection_assigned ? 'Yes' : 'No'} &middot; <strong>Ever Assigned:</strong> ${d.ever_collection_assigned ? 'Yes' : 'No'}</div>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="p-2 px-3 rounded-3 bg-light border h-100">
+                                    <div class="text-muted fw-semibold text-uppercase mb-1" style="font-size:11px;">Cancellation Source</div>
+                                    <div class="mb-1">
+                                        <span class="badge ${isCustReq ? 'bg-warning text-dark' : 'bg-secondary'}">${isCustReq ? 'Customer Requested' : 'Admin Initiated'}</span>
+                                    </div>
+                                    <div class="text-muted">${isCustReq ? 'Customer cancellation fine policy applies.' : 'No automatic Customer cancellation fine applies to Admin-initiated cancellations.'}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="p-3 rounded-3 border" style="background:#FFFBEB;border-color:#FDE68A !important;">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="fw-bold small text-dark">${isCustReq ? 'Applicable Stage: ' + p.fine_stage_label : 'Informational Stage: ' + p.fine_stage_label}</span>
+                                <span class="badge ${p.applicable_fine_minor > 0 ? 'bg-danger' : 'bg-success'}">${isCustReq ? (p.applicable_fine_minor > 0 ? 'Fine: ' + fmt(p.applicable_fine_minor) : 'No Fine') : 'None — Admin Initiated'}</span>
+                            </div>
+                            <div class="d-flex justify-content-between small py-1"><span>Customer Wallet Reserved</span><span class="fw-semibold">${fmt(p.wallet_reserved_minor)}</span></div>
+                            <div class="d-flex justify-content-between small py-1"><span>Fine Retained</span><span class="fw-semibold text-danger">${fmt(p.fine_retained_minor)}</span></div>
+                            <div class="d-flex justify-content-between small py-1 border-top mt-1 pt-1">
+                                <span>Wallet Credit to Available</span>
+                                <span class="fw-bold ${d.wallet_release_requires_review ? 'text-warning' : 'text-success'}">${d.wallet_release_requires_review ? 'Wallet Release Requires Review' : fmt(p.wallet_release_minor)}</span>
+                            </div>
+                        </div>
+                    `;
+                } catch (e) {
+                    box.innerHTML = '<div class="alert alert-warning small mb-0">Unable to load cancellation fine preview.</div>';
+                }
+            });
+        });
+        </script>
     @endif
 @endcan
 
@@ -2225,6 +2553,48 @@
                                   style="border-radius: 10px;"
                                   placeholder="Explain why this delivery person is being assigned outside covered postcodes or reassigned."></textarea>
                     </div>
+
+                    @if(auth('admin')->user()?->can('fine-delivery-persons') || auth('admin')->user()?->isSuperAdmin())
+                    <div id="assignCourierFineSection" class="mt-3 p-3 rounded-3 small d-none" style="background-color: #FFFBEB; border: 1px solid #FDE68A;">
+                        <input type="hidden" id="assignCourierFineIdempotencyKey" name="fine_idempotency_key" value="">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" value="1" id="assignCourierApplyFine" name="apply_fine">
+                            <label class="form-check-label fw-bold text-dark" for="assignCourierApplyFine">
+                                Apply Fine to Outgoing Delivery Person
+                            </label>
+                        </div>
+                        <div id="assignCourierFineFields" class="d-none">
+                            <div class="p-2 rounded-2 bg-white border mb-2" id="modalOutgoingPersonDetails">
+                                <div class="text-muted" style="font-size: 11px;">Outgoing Delivery Person</div>
+                                <div class="fw-bold text-dark" id="modalOutgoingPersonName">—</div>
+                                <div class="text-muted small" id="modalOutgoingPersonMeta">—</div>
+                            </div>
+                            <div class="d-flex justify-content-between text-muted mb-1">
+                                <span>Outgoing Delivery Person Current Balance</span>
+                                <strong class="text-dark" id="modalOutgoingBalance">—</strong>
+                            </div>
+                            <div class="mb-2">
+                                <label for="assignCourierFineAmount" class="form-label small fw-semibold mb-1">
+                                    Fine Amount ({{ $booking->currency }}) <span class="text-danger">*</span>
+                                </label>
+                                <input type="number" step="0.01" min="0.01" id="assignCourierFineAmount" name="fine_amount" class="form-control form-control-sm" placeholder="0.00">
+                            </div>
+                            <div class="mb-2">
+                                <label for="assignCourierFineReason" class="form-label small fw-semibold mb-1">
+                                    Fine Reason <span class="text-danger">*</span>
+                                </label>
+                                <textarea id="assignCourierFineReason" name="fine_reason" rows="2" class="form-control form-control-sm" placeholder="Explain why the outgoing delivery person is being fined..."></textarea>
+                            </div>
+                            <div class="d-flex justify-content-between text-muted">
+                                <span>Calculated Balance After Fine</span>
+                                <strong id="modalBalanceAfterFine">—</strong>
+                            </div>
+                            <div id="modalNegativeBalanceWarning" class="alert alert-warning py-1 px-2 mt-2 mb-0 small d-none">
+                                <i class="mdi mdi-alert-outline me-1"></i> Resulting balance will be negative. Future earnings will offset this balance.
+                            </div>
+                        </div>
+                    </div>
+                    @endif
 
                     <div class="mt-3 p-3 rounded-3 small" style="background-color: #F8FAFC; border: 1px solid #E2E8F0;">
                         <div class="fw-bold text-dark mb-2">
@@ -3044,8 +3414,63 @@ document.addEventListener('DOMContentLoaded', function () {
         $('#assignCourierDeliveryPayment').val((currentLegMinor / 100).toFixed(2));
         updateCourierPaymentPreview();
 
+        const outgoingColBalMinor = @json($collectionAssignment?->deliveryPerson ? (int) app(\Modules\Admin\App\Services\DeliveryLogisticsService::class)->getBalanceSummary($collectionAssignment->deliveryPerson)['outstanding_balance_minor'] : 0);
+        const outgoingFinBalMinor = @json($finalDeliveryAssignment?->deliveryPerson ? (int) app(\Modules\Admin\App\Services\DeliveryLogisticsService::class)->getBalanceSummary($finalDeliveryAssignment->deliveryPerson)['outstanding_balance_minor'] : 0);
+        const outgoingColInfo = @json($collectionAssignment?->deliveryPerson ? ['name' => $collectionAssignment->deliveryPerson->full_name, 'code' => $collectionAssignment->deliveryPerson->code, 'phone' => $collectionAssignment->deliveryPerson->phone] : null);
+        const outgoingFinInfo = @json($finalDeliveryAssignment?->deliveryPerson ? ['name' => $finalDeliveryAssignment->deliveryPerson->full_name, 'code' => $finalDeliveryAssignment->deliveryPerson->code, 'phone' => $finalDeliveryAssignment->deliveryPerson->phone] : null);
+        const outgoingBalMinor = isFinal ? outgoingFinBalMinor : outgoingColBalMinor;
+        const outgoingInfo = isFinal ? outgoingFinInfo : outgoingColInfo;
+        const defaultColFineMinor = @json((int) (app(\App\Services\DeliveryNoShowFineService::class)->getFineMinor(\App\Models\OperationalFineIncident::FINE_DP_COLLECTION) ?? 0));
+        const defaultFinFineMinor = @json((int) (app(\App\Services\DeliveryNoShowFineService::class)->getFineMinor(\App\Models\OperationalFineIncident::FINE_DP_FINAL_DELIVERY) ?? 0));
+        const defaultFineMinor = isFinal ? defaultFinFineMinor : defaultColFineMinor;
+        $('#assignCourierFineSection').toggleClass('d-none', !existingId);
+        $('#assignCourierApplyFine').prop('checked', false).prop('disabled', false).data('existing-id', existingId || '');
+        $('#assignCourierFineFields').addClass('d-none');
+        $('#modalOutgoingPersonName').text(outgoingInfo ? `${outgoingInfo.name} (${outgoingInfo.code})` : '—');
+        $('#modalOutgoingPersonMeta').text(outgoingInfo?.phone ? outgoingInfo.phone : '—');
+        $('#assignCourierFineAmount').val(defaultFineMinor > 0 ? (defaultFineMinor / 100).toFixed(2) : '').prop('required', false).data('outgoing-minor', outgoingBalMinor);
+        $('#assignCourierFineReason').val('').prop('required', false);
+        $('#assignCourierFineIdempotencyKey').val('reassign-fine-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+        $('#modalOutgoingBalance').text(formatMinorClient(outgoingBalMinor));
+        $('#modalBalanceAfterFine').text(formatMinorClient(outgoingBalMinor)).removeClass('text-danger').addClass('text-dark');
+        $('#modalNegativeBalanceWarning').addClass('d-none');
+
         const modal = getCourierModal();
         if (modal) modal.show();
+    });
+
+    $courierSelect.on('change', function () {
+        const selectedId = $(this).val();
+        const existingId = $('#assignCourierApplyFine').data('existing-id');
+        const isSame = Boolean(selectedId && existingId && String(selectedId) === String(existingId));
+        $('#assignCourierApplyFine').prop('disabled', isSame);
+        if (isSame) {
+            $('#assignCourierApplyFine').prop('checked', false);
+            $('#assignCourierFineFields').addClass('d-none');
+            $('#assignCourierFineAmount').prop('required', false);
+            $('#assignCourierFineReason').prop('required', false);
+        }
+    });
+
+    $('#assignCourierApplyFine').on('change', function () {
+        const checked = $(this).is(':checked');
+        $('#assignCourierFineFields').toggleClass('d-none', !checked);
+        $('#assignCourierFineAmount').prop('required', checked);
+        $('#assignCourierFineReason').prop('required', checked);
+        if (checked) {
+            $('#assignCourierFineAmount').trigger('input');
+        }
+    });
+
+    $('#assignCourierFineAmount').on('input', function () {
+        const outgoingMinor = Number($(this).data('outgoing-minor') || 0);
+        const fineMinor = Math.round((parseFloat($(this).val()) || 0) * 100);
+        const afterMinor = outgoingMinor - fineMinor;
+        $('#modalBalanceAfterFine')
+            .text(formatMinorClient(afterMinor))
+            .toggleClass('text-danger', afterMinor < 0)
+            .toggleClass('text-dark', afterMinor >= 0);
+        $('#modalNegativeBalanceWarning').toggleClass('d-none', afterMinor >= 0);
     });
 
     $('#assignCourierAjaxForm').on('submit', function (e) {

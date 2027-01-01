@@ -525,6 +525,247 @@
         @php
             $canModifyBookingTags = ($hStatus !== 'accepted' && ! $isStoreReceivedDone && (! $isV2 || ! $isPickedUpDone));
         @endphp
+        @php
+            $assignment = $assignment ?? $collectionAssignment ?? ($ctx['collection_assignment'] ?? null);
+        @endphp
+        @if($assignment && $assignment->assignment_type === 'customer_collection' && $booking->collection_picked_up_at === null && $booking->booking_status !== 'cancelled')
+            @php
+                $arrivedLog = \App\Models\BookingAuditLog::where('booking_id', $booking->id)
+                    ->where('action', 'collection_arrived')
+                    ->latest('id')
+                    ->first();
+                $attemptsCountDb = \App\Models\BookingAuditLog::where('booking_id', $booking->id)
+                    ->where('action', 'collection_contact_attempt')
+                    ->count();
+                $colAttemptState = [
+                    'arrived_at' => $arrivedLog?->created_at?->toIso8601String(),
+                    'attempts' => array_fill(0, $attemptsCountDb, true),
+                ];
+                $fineSvc = app(\App\Services\DeliveryNoShowFineService::class);
+                $reqWaitMin = $fineSvc->getWaitingMinutes();
+                $reqContacts = $fineSvc->getMinContactAttempts();
+                $existingNoShow = \App\Models\OperationalFineIncident::where('booking_id', $booking->id)
+                    ->where('assignment_id', $assignment->id)
+                    ->where('fine_type', \App\Models\OperationalFineIncident::FINE_CUST_MISSED_COLLECTION)
+                    ->latest('id')
+                    ->first();
+                $collectionDone = in_array($assignment->status, [
+                    \Modules\Admin\Models\DeliveryAssignment::STATUS_PICKED_UP,
+                    \Modules\Admin\Models\DeliveryAssignment::STATUS_IN_TRANSIT,
+                    \Modules\Admin\Models\DeliveryAssignment::STATUS_HANDED_OVER,
+                    \Modules\Admin\Models\DeliveryAssignment::STATUS_COMPLETED,
+                ], true) || in_array($booking->booking_status, [
+                    \App\Models\Booking::STATUS_DELIVERY_MAN_PICKED_UP,
+                    \App\Models\Booking::STATUS_STORE_RECEIVED,
+                    \App\Models\Booking::STATUS_STORE_PROCESSING,
+                    \App\Models\Booking::STATUS_STORE_COMPLETE,
+                    \App\Models\Booking::STATUS_DELIVERY_MAN_ASSIGNED_FOR_STORE_PICKUP,
+                    \App\Models\Booking::STATUS_ON_DELIVERY,
+                    \App\Models\Booking::STATUS_COMPLETED,
+                ], true);
+            @endphp
+            <div class="dp-card p-3 p-md-4 mb-4" id="dpCollectionAttemptCard" style="border-left: 4px solid #F59E0B !important;">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <h6 class="fw-bold mb-0 text-dark">Customer Collection Attempt</h6>
+                        <div class="small text-muted">Record arrival, contact attempts, and report if Customer is unavailable.</div>
+                    </div>
+                    <span class="badge {{ $existingNoShow ? 'bg-warning text-dark' : (!empty($colAttemptState['arrived_at']) ? 'bg-info text-dark' : 'bg-light text-dark border') }}" id="colAttemptBadge">
+                        {{ $existingNoShow ? 'Report Submitted (' . $existingNoShow->incident_reference . ')' : (!empty($colAttemptState['arrived_at']) ? 'Arrived' : 'Not Arrived') }}
+                    </span>
+                </div>
+
+                @if($existingNoShow)
+                    <div class="alert alert-warning small mb-0">
+                        <strong>Customer Not Available — Report Submitted</strong> ({{ $existingNoShow->incident_reference }}). Status: <strong>Awaiting Admin Review</strong>.
+                    </div>
+                @elseif($collectionDone)
+                    <div class="alert alert-success small mb-0">
+                        <strong>Collection Completed</strong> — Customer Collection Attempt actions are disabled.
+                    </div>
+                @else
+                    <div class="row g-2 small mb-3">
+                        <div class="col-6 col-md-4"><strong>Arrival:</strong> <span id="colArrivedAtText">{{ !empty($colAttemptState['arrived_at']) ? \Carbon\Carbon::parse($colAttemptState['arrived_at'])->format('H:i') : 'Not yet' }}</span></div>
+                        <div class="col-6 col-md-4"><strong>Waiting Policy:</strong> {{ $reqWaitMin }} min</div>
+                        <div class="col-6 col-md-4"><strong>Contact Attempts:</strong> <span id="colAttemptsCount">{{ count($colAttemptState['attempts'] ?? []) }}</span> / {{ $reqContacts }}</div>
+                    </div>
+
+                    <div id="colAttemptAlert" class="alert d-none small py-2 mb-3"></div>
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" id="dpMarkArrivedBtn" class="btn btn-dark btn-sm fw-semibold" {{ !empty($colAttemptState['arrived_at']) ? 'disabled' : '' }}>
+                            Mark as Arrived
+                        </button>
+                        @if($booking->customer_phone)
+                            <a href="tel:{{ $booking->customer_phone }}" class="btn btn-outline-dark btn-sm fw-semibold">Call Customer</a>
+                        @endif
+                        <button type="button" id="dpRecordContactBtn" class="btn btn-outline-primary btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#dpContactAttemptModal">
+                            Record Contact Attempt
+                        </button>
+                        <button type="button" id="dpCustUnavailableBtn" class="btn btn-outline-danger btn-sm fw-semibold" data-bs-toggle="modal" data-bs-target="#dpCustomerUnavailableModal">
+                            Customer Not Available
+                        </button>
+                    </div>
+                @endif
+            </div>
+
+            {{-- Record Contact Attempt Modal --}}
+            <div class="modal fade" id="dpContactAttemptModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow rounded-4">
+                        <div class="modal-header border-bottom"><h6 class="modal-title fw-bold">Record Contact Attempt</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                        <div class="modal-body small">
+                            <div class="mb-2">
+                                <label class="form-label fw-semibold">Method</label>
+                                <select id="dpContactMethod" class="form-select form-select-sm"><option value="Phone Call">Phone Call</option><option value="SMS">SMS</option><option value="Other">Other</option></select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label fw-semibold">Outcome</label>
+                                <select id="dpContactOutcome" class="form-select form-select-sm"><option value="No Answer">No Answer</option><option value="Busy">Busy</option><option value="Number Unreachable">Number Unreachable</option><option value="Customer Responded">Customer Responded</option></select>
+                            </div>
+                            <div>
+                                <label class="form-label fw-semibold">Note (Optional)</label>
+                                <input type="text" id="dpContactNote" class="form-control form-control-sm" placeholder="Optional note...">
+                            </div>
+                        </div>
+                        <div class="modal-footer border-top">
+                            <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Cancel</button>
+                            <button type="button" id="dpSaveContactBtn" class="btn btn-dark btn-sm fw-semibold">Save Attempt</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Report Customer Not Available Modal --}}
+            <div class="modal fade" id="dpCustomerUnavailableModal" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow rounded-4">
+                        <div class="modal-header border-bottom" style="background:#FFF8E5;"><h6 class="modal-title fw-bold">Report Customer Not Available</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+                        <div class="modal-body small">
+                            <div class="mb-2">
+                                <label class="form-label fw-semibold">Reason <span class="text-danger">*</span></label>
+                                <select id="dpNoShowReason" class="form-select form-select-sm">
+                                    <option value="Customer Did Not Answer">Customer Did Not Answer</option>
+                                    <option value="Customer Not at Address">Customer Not at Address</option>
+                                    <option value="Unable to Contact Customer">Unable to Contact Customer</option>
+                                    <option value="Address Access Issue">Address Access Issue</option>
+                                    <option value="Other">Other</option>
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label fw-semibold">Notes (Optional)</label>
+                                <textarea id="dpNoShowNotes" class="form-control form-control-sm" rows="2"></textarea>
+                            </div>
+                            <div id="dpNoShowErr" class="alert alert-danger small py-2 d-none mb-0"></div>
+                        </div>
+                        <div class="modal-footer border-top">
+                            <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Cancel</button>
+                            <button type="button" id="dpSubmitNoShowBtn" class="btn btn-danger btn-sm fw-semibold">Submit No-Show Report</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                const alertBox = document.getElementById('colAttemptAlert');
+                const showColAlert = (msg, type = 'success') => {
+                    if (!alertBox) return;
+                    alertBox.className = `alert alert-${type} small py-2 mb-3`;
+                    alertBox.textContent = msg;
+                    alertBox.classList.remove('d-none');
+                };
+
+                const arriveBtn = document.getElementById('dpMarkArrivedBtn');
+                if (arriveBtn) {
+                    arriveBtn.addEventListener('click', async () => {
+                        arriveBtn.disabled = true;
+                        try {
+                            const res = await fetch("{{ route('delivery-person.collection-jobs.arrive', $assignment) }}", {
+                                method: 'POST',
+                                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                                body: JSON.stringify({})
+                            });
+                            const d = await res.json();
+                            if (!res.ok || !d.success) throw new Error(d.message || 'Failed.');
+                            document.getElementById('colArrivedAtText').textContent = 'Just now';
+                            document.getElementById('colAttemptBadge').textContent = 'Arrived';
+                            showColAlert(d.message, 'success');
+                        } catch (e) {
+                            showColAlert(e.message, 'danger');
+                            arriveBtn.disabled = false;
+                        }
+                    });
+                }
+
+                const saveContactBtn = document.getElementById('dpSaveContactBtn');
+                if (saveContactBtn) {
+                    saveContactBtn.addEventListener('click', async () => {
+                        saveContactBtn.disabled = true;
+                        try {
+                            const res = await fetch("{{ route('delivery-person.collection-jobs.contact-attempt', $assignment) }}", {
+                                method: 'POST',
+                                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                                body: JSON.stringify({
+                                    method: document.getElementById('dpContactMethod').value,
+                                    outcome: document.getElementById('dpContactOutcome').value,
+                                    note: document.getElementById('dpContactNote').value.trim()
+                                })
+                            });
+                            const d = await res.json();
+                            if (!res.ok || !d.success) throw new Error(d.message || 'Failed.');
+                            document.getElementById('colAttemptsCount').textContent = d.attempts_count;
+                            const cmEl = document.getElementById('dpContactAttemptModal');
+                            if (window.bootstrap && window.bootstrap.Modal) {
+                                window.bootstrap.Modal.getInstance(cmEl)?.hide();
+                            } else if (window.jQuery) {
+                                window.jQuery(cmEl).modal('hide');
+                            }
+                            showColAlert(d.message, 'success');
+                        } catch (e) {
+                            const cmEl = document.getElementById('dpContactAttemptModal');
+                            if (window.bootstrap && window.bootstrap.Modal) {
+                                window.bootstrap.Modal.getInstance(cmEl)?.hide();
+                            } else if (window.jQuery) {
+                                window.jQuery(cmEl).modal('hide');
+                            }
+                            showColAlert(e.message, 'danger');
+                        } finally {
+                            saveContactBtn.disabled = false;
+                        }
+                    });
+                }
+
+                const submitNoShowBtn = document.getElementById('dpSubmitNoShowBtn');
+                if (submitNoShowBtn) {
+                    submitNoShowBtn.addEventListener('click', async () => {
+                        const err = document.getElementById('dpNoShowErr');
+                        err.classList.add('d-none');
+                        submitNoShowBtn.disabled = true;
+                        try {
+                            const res = await fetch("{{ route('delivery-person.collection-jobs.customer-unavailable', $assignment) }}", {
+                                method: 'POST',
+                                headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf },
+                                body: JSON.stringify({
+                                    reason: document.getElementById('dpNoShowReason').value,
+                                    notes: document.getElementById('dpNoShowNotes').value.trim()
+                                })
+                            });
+                            const d = await res.json();
+                            if (!res.ok || !d.success) throw new Error(d.message || 'Failed.');
+                            window.location.reload();
+                        } catch (e) {
+                            err.textContent = e.message;
+                            err.classList.remove('d-none');
+                            submitNoShowBtn.disabled = false;
+                        }
+                    });
+                }
+            });
+            </script>
+        @endif
+
         @include('delivery-person-portal.bookings.partials.store-navigation', ['booking' => $booking])
         @if(false && ($booking->assignedStore ?? $booking->store) !== null && !empty($ctx['is_collection_assignee']) && $booking->booking_status !== 'cancelled')
             <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -698,14 +939,15 @@
                         </div>
                     </div>
                     @if(!empty($ctx['is_collection_assignee']))
+                        @php $photosDisabled = !empty($existingNoShow) || !empty($collectionDone); @endphp
                         <div class="d-flex flex-wrap gap-2">
-                            <label class="btn btn-warning btn-sm fw-bold text-dark mb-0" style="background:#FFC629;border-color:#FFC629;cursor:pointer;">
+                            <label class="btn btn-warning btn-sm fw-bold text-dark mb-0 {{ $photosDisabled ? 'disabled' : '' }}" style="background:#FFC629;border-color:#FFC629;cursor:{{ $photosDisabled ? 'not-allowed' : 'pointer' }};{{ $photosDisabled ? 'pointer-events:none;opacity:0.55;' : '' }}">
                                 <i class="mdi mdi-camera me-1"></i> Take Photo
-                                <input type="file" id="pickupCameraInput" accept="image/*" capture="environment" class="d-none">
+                                <input type="file" id="pickupCameraInput" accept="image/*" capture="environment" class="d-none" {{ $photosDisabled ? 'disabled' : '' }}>
                             </label>
-                            <label class="btn btn-outline-dark btn-sm fw-semibold mb-0" style="cursor:pointer;">
+                            <label class="btn btn-outline-dark btn-sm fw-semibold mb-0 {{ $photosDisabled ? 'disabled' : '' }}" style="cursor:{{ $photosDisabled ? 'not-allowed' : 'pointer' }};{{ $photosDisabled ? 'pointer-events:none;opacity:0.55;' : '' }}">
                                 <i class="mdi mdi-image-multiple me-1"></i> Choose from Gallery
-                                <input type="file" id="pickupGalleryInput" accept="image/*" multiple class="d-none">
+                                <input type="file" id="pickupGalleryInput" accept="image/*" multiple class="d-none" {{ $photosDisabled ? 'disabled' : '' }}>
                             </label>
                         </div>
                     @endif
@@ -953,7 +1195,8 @@
                     </div>
                     @if($canModifyBookingTags)
                         <button type="button" id="btnOpenDpAssignTagModal" class="btn btn-sm btn-warning fw-semibold"
-                                data-url="{{ route('delivery-person.bookings.tags.assign', $booking) }}">
+                                data-url="{{ route('delivery-person.bookings.tags.assign', $booking) }}"
+                                {{ !empty($existingNoShow) ? 'disabled' : '' }}>
                             <i class="mdi mdi-qrcode-scan me-1"></i>Assign Laundry Tag
                         </button>
                     @endif
